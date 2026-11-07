@@ -62,6 +62,7 @@ public class FirstPersonMovement : MonoBehaviour
     private Vector3 lastWallNormal;
     private Vector3 lastWallDirection;
     private float wallJumpAllowedUntil = -1f;
+    private bool wallJumpAvailable;
 
     public List<Func<float>> speedOverrides = new List<Func<float>>();
 
@@ -104,6 +105,7 @@ public class FirstPersonMovement : MonoBehaviour
         {
             wallRunNeedsRelease = false;
             wallJumpAllowedUntil = -1f;
+            wallJumpAvailable = false;
         }
 
         if (dodgeRequested)
@@ -136,7 +138,7 @@ public class FirstPersonMovement : MonoBehaviour
         }
 
         // Preserve the push away from the wall briefly instead of replacing it with walking input.
-        if (!isGrounded && Time.time < wallJumpControlUntil)
+        if (Time.time < wallJumpControlUntil && (!isGrounded || rigidbody.linearVelocity.y > 0f))
         {
             IsRunning = false;
             rigidbody.linearVelocity = new Vector3(wallJumpHorizontalVelocity.x,
@@ -174,16 +176,28 @@ public class FirstPersonMovement : MonoBehaviour
 
     private bool TryWallRun(bool jumpPressed)
     {
-        // Allow a quick release and second press of Space without losing the wall jump.
-        if (canWallRun && !isGrounded && jumpPressed && !wallRunNeedsRelease
-            && Time.time <= wallJumpAllowedUntil)
+        // Releasing Space ends the run, but the jump remains available beside the wall.
+        bool canJumpFromWall = false;
+        if (canWallRun && !isGrounded && jumpPressed && wallJumpAvailable && !wallRunNeedsRelease)
         {
-            wallJumpHorizontalVelocity = lastWallNormal * wallJumpAwaySpeed + lastWallDirection * (wallRunSpeed * 0.5f);
+            if (FindWall(out RaycastHit jumpWall))
+            {
+                lastWallNormal = jumpWall.normal;
+                canJumpFromWall = true;
+            }
+            else
+                canJumpFromWall = Time.time <= wallJumpAllowedUntil;
+        }
+        if (canJumpFromWall)
+        {
+            Vector3 alongWall = Vector3.ProjectOnPlane(lastWallDirection, lastWallNormal).normalized;
+            wallJumpHorizontalVelocity = lastWallNormal * wallJumpAwaySpeed + alongWall * (wallRunSpeed * 0.5f);
             wallJumpHorizontalVelocity.y = 0f;
             rigidbody.linearVelocity = wallJumpHorizontalVelocity + Vector3.up * wallJumpUpSpeed;
             wallJumpControlUntil = Time.time + 0.2f;
             wallRunNeedsRelease = true;
             wallJumpAllowedUntil = -1f;
+            wallJumpAvailable = false;
             EndWallRun();
             IsRunning = false;
             return true;
@@ -221,6 +235,7 @@ public class FirstPersonMovement : MonoBehaviour
 
         Vector3 velocity = along * wallRunSpeed - wall.normal * wallStickSpeed;
         lastWallNormal = wall.normal;
+        wallJumpAvailable = true;
         lastWallDirection = along;
         wallJumpAllowedUntil = Time.time + 0.15f;
         velocity.y = Mathf.Max(rigidbody.linearVelocity.y, -wallMaxFallSpeed);
@@ -281,6 +296,7 @@ public class FirstPersonMovement : MonoBehaviour
         jumpRequested = false;
         wallJumpControlUntil = 0f;
         wallJumpAllowedUntil = -1f;
+        wallJumpAvailable = false;
         dodgeRequested = false;
         if (IsDodging && rigidbody != null)
             rigidbody.linearVelocity = Vector3.up * rigidbody.linearVelocity.y;
