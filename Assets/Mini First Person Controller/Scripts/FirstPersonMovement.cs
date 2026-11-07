@@ -26,6 +26,20 @@ public class FirstPersonMovement : MonoBehaviour
     [SerializeField] private bool dodgeOnlyOnGround = true;
     public bool IsDodging => dodgeTimeRemaining > 0f;
 
+    [Header("Wall Run")]
+    [SerializeField] private bool canWallRun = true;
+    [SerializeField] private LayerMask wallMask = ~0;
+    [SerializeField, Min(0.1f)] private float wallCheckDistance = 1.1f;
+    [SerializeField, Min(0.1f)] private float wallRunSpeed = 8f;
+    [SerializeField, Min(0.1f)] private float wallRunDuration = 1.5f;
+    [SerializeField, Range(0f, 1f)] private float wallGravityScale = 0.2f;
+    [SerializeField, Min(0f)] private float wallMaxFallSpeed = 2f;
+    [SerializeField, Min(0f)] private float wallStickSpeed = 1.5f;
+    [SerializeField, Min(0f)] private float wallRunCooldown = 0.4f;
+    [SerializeField, Min(0f)] private float wallJumpAwaySpeed = 6f;
+    [SerializeField, Min(0f)] private float wallJumpUpSpeed = 7f;
+    public bool IsWallRunning { get; private set; }
+
     [Header("Ground Check")]
     public float groundCheckDistance = 1.2f;
     public float maxGroundAngle = 45f;
@@ -37,18 +51,33 @@ public class FirstPersonMovement : MonoBehaviour
     private Vector3 dodgeDirection;
     private float dodgeTimeRemaining;
     private float nextDodgeTime;
+    private Collider movementCollider;
+    private readonly RaycastHit[] wallHits = new RaycastHit[16];
+    private bool jumpRequested;
+    private bool wallRunNeedsRelease;
+    private float wallRunRemaining;
+    private float nextWallRunTime;
+    private float wallJumpControlUntil;
+    private Vector3 wallJumpHorizontalVelocity;
+    private Vector3 lastWallNormal;
+    private Vector3 lastWallDirection;
+    private float wallJumpAllowedUntil = -1f;
 
     public List<Func<float>> speedOverrides = new List<Func<float>>();
 
     private void Awake()
     {
         rigidbody = GetComponent<Rigidbody>();
+        movementCollider = GetComponent<Collider>();
     }
 
     private void Update()
     {
         if (Keyboard.current == null || Time.timeScale <= 0f || Cursor.lockState != CursorLockMode.Locked)
             return;
+        jumpRequested |= Keyboard.current[jumpKey].wasPressedThisFrame;
+        if (!Keyboard.current[jumpKey].isPressed)
+            wallRunNeedsRelease = false;
         if (dodgeRequested || IsDodging || Time.time < nextDodgeTime)
             return;
         if (Keyboard.current[dodgeKey].wasPressedThisFrame
@@ -69,6 +98,13 @@ public class FirstPersonMovement : MonoBehaviour
             return;
 
         CheckGround();
+        bool jumpPressed = jumpRequested;
+        jumpRequested = false;
+        if (isGrounded)
+        {
+            wallRunNeedsRelease = false;
+            wallJumpAllowedUntil = -1f;
+        }
 
         if (dodgeRequested)
         {
@@ -81,6 +117,7 @@ public class FirstPersonMovement : MonoBehaviour
         }
         if (IsDodging)
         {
+            EndWallRun();
             IsRunning = false;
             float stepTime = Mathf.Min(dodgeTimeRemaining, Time.fixedDeltaTime);
             float distance = dodgeDistance / dodgeDuration * stepTime;
@@ -97,6 +134,17 @@ public class FirstPersonMovement : MonoBehaviour
             rigidbody.linearVelocity = velocity;
             return;
         }
+
+        // Preserve the push away from the wall briefly instead of replacing it with walking input.
+        if (!isGrounded && Time.time < wallJumpControlUntil)
+        {
+            IsRunning = false;
+            rigidbody.linearVelocity = new Vector3(wallJumpHorizontalVelocity.x,
+                rigidbody.linearVelocity.y, wallJumpHorizontalVelocity.z);
+            return;
+        }
+        if (TryWallRun(jumpPressed))
+            return;
 
         // Бег
         IsRunning = canRun && Keyboard.current[runningKey].isPressed;
@@ -118,10 +166,102 @@ public class FirstPersonMovement : MonoBehaviour
         rigidbody.linearVelocity = worldVelocity;
 
         // Прыжок
-        if (Keyboard.current[jumpKey].wasPressedThisFrame && isGrounded)
+        if (jumpPressed && isGrounded)
         {
             rigidbody.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
         }
+    }
+
+    private bool TryWallRun(bool jumpPressed)
+    {
+        // Allow a quick release and second press of Space without losing the wall jump.
+        if (canWallRun && !isGrounded && jumpPressed && !wallRunNeedsRelease
+            && Time.time <= wallJumpAllowedUntil)
+        {
+            wallJumpHorizontalVelocity = lastWallNormal * wallJumpAwaySpeed + lastWallDirection * (wallRunSpeed * 0.5f);
+            wallJumpHorizontalVelocity.y = 0f;
+            rigidbody.linearVelocity = wallJumpHorizontalVelocity + Vector3.up * wallJumpUpSpeed;
+            wallJumpControlUntil = Time.time + 0.2f;
+            wallRunNeedsRelease = true;
+            wallJumpAllowedUntil = -1f;
+            EndWallRun();
+            IsRunning = false;
+            return true;
+        }
+        if (!canWallRun || isGrounded || wallRunNeedsRelease || Time.time < nextWallRunTime
+            || Cursor.lockState != CursorLockMode.Locked || !Keyboard.current[jumpKey].isPressed
+            || ReadMoveInput().y <= 0f || !FindWall(out RaycastHit wall))
+        {
+            EndWallRun();
+            return false;
+        }
+
+        Vector3 along = Vector3.ProjectOnPlane(transform.forward, wall.normal);
+        along.y = 0f;
+        // Facing straight into a wall is not running along it.
+        if (along.sqrMagnitude < 0.1f)
+        {
+            EndWallRun();
+            return false;
+        }
+        along.Normalize();
+
+        if (!IsWallRunning)
+        {
+            IsWallRunning = true;
+            wallRunRemaining = wallRunDuration;
+        }
+        wallRunRemaining -= Time.fixedDeltaTime;
+        if (wallRunRemaining <= 0f)
+        {
+            wallRunNeedsRelease = true;
+            EndWallRun();
+            return false;
+        }
+
+        Vector3 velocity = along * wallRunSpeed - wall.normal * wallStickSpeed;
+        lastWallNormal = wall.normal;
+        lastWallDirection = along;
+        wallJumpAllowedUntil = Time.time + 0.15f;
+        velocity.y = Mathf.Max(rigidbody.linearVelocity.y, -wallMaxFallSpeed);
+        rigidbody.linearVelocity = velocity;
+        // Keep normal Rigidbody gravity enabled so ending the run needs no gravity reset.
+        if (rigidbody.useGravity)
+            rigidbody.AddForce(-Physics.gravity * (1f - wallGravityScale), ForceMode.Acceleration);
+        IsRunning = true;
+        return true;
+    }
+
+    private bool FindWall(out RaycastHit nearest)
+    {
+        nearest = default;
+        float distance = float.PositiveInfinity;
+        Vector3 origin = movementCollider != null ? movementCollider.bounds.center : transform.position;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            int count = Physics.SphereCastNonAlloc(origin, 0.15f, transform.right * side,
+                wallHits, wallCheckDistance, wallMask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = wallHits[i];
+                if (hit.transform.IsChildOf(transform) || hit.distance >= distance
+                    || Mathf.Abs(Vector3.Dot(hit.normal, Vector3.up)) > 0.2f
+                    || (hit.rigidbody != null && !hit.rigidbody.isKinematic)
+                    || hit.collider.GetComponentInParent<Health>() != null)
+                    continue;
+                distance = hit.distance;
+                nearest = hit;
+            }
+        }
+        return distance < float.PositiveInfinity;
+    }
+
+    private void EndWallRun()
+    {
+        if (!IsWallRunning)
+            return;
+        IsWallRunning = false;
+        nextWallRunTime = Time.time + wallRunCooldown;
     }
 
     private Vector2 ReadMoveInput()
@@ -137,6 +277,10 @@ public class FirstPersonMovement : MonoBehaviour
 
     private void OnDisable()
     {
+        EndWallRun();
+        jumpRequested = false;
+        wallJumpControlUntil = 0f;
+        wallJumpAllowedUntil = -1f;
         dodgeRequested = false;
         if (IsDodging && rigidbody != null)
             rigidbody.linearVelocity = Vector3.up * rigidbody.linearVelocity.y;
