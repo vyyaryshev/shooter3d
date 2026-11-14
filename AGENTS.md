@@ -35,6 +35,9 @@
 
 ## Testing and Verification
 
+- Use the installed Unity CLI for Editor access. First run `unity status --project-path D:/vb/Unity/shooter3d --json`.
+- Prefer `unity recompile --project-path D:/vb/Unity/shooter3d --json` for compile checks. Discover live commands with `unity command --query <topic>` and always target this project's path.
+- Use the official Unity agent plugin's `unity-cli` and `unity-pipeline` skills. Inspect live scenes/prefabs through CLI commands when the Editor is connected; preserve unsaved user work.
 - For script changes, run a compile check through Unity when feasible.
 - Do not use Play Mode as an automatic verification step if the user reports that entering Play Mode deletes or rolls back their latest scene/prefab state.
 - If Unity cannot be run from the terminal, state that explicitly in the final response.
