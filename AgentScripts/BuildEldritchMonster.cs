@@ -84,7 +84,7 @@ public static class BuildEldritchMonster
         finally { preview.Cleanup(); }
         foreach (var window in Resources.FindObjectsOfTypeAll<EldritchMonsterPreview>()) window.Close();
         EldritchMonsterPreview.Open();
-        return "Updated all five existing clips with subtle giant-scale movement; scene and asset GUIDs preserved. Backup: " + backup;
+        return "Updated all five existing clips with restrained, visible movement; scene and asset GUIDs preserved. Backup: " + backup;
     }
 
     public static string Build()
@@ -308,7 +308,7 @@ public static class BuildEldritchMonster
         float phase = u * Mathf.PI * 2f;
         float sway = Mathf.Sin(phase + b.chain * 0.7f - b.joint * 0.55f + (b.side < 0 ? Mathf.PI : 0f));
         euler = Vector3.zero; offset = Vector3.zero; scale = Vector3.one;
-        // The scene monster is almost 38 metres tall. Small joint angles already move its tips visibly.
+        // Keep amplitudes relative to the model, independent of its scene scale.
         float jointWeight = 0.65f + b.joint * 0.12f;
         if (b.kind == "Spine" || b.kind == "Chest") euler.x = Mathf.Sin(phase) * 0.045f;
         if (b.kind == "Head") euler = new Vector3(0.06f * Mathf.Sin(phase), 0.08f * Mathf.Sin(phase), 0);
@@ -360,6 +360,10 @@ public static class BuildEldritchMonster
             }
             if (b.kind == "Shin") euler.x += 0.25f * (1f - emerge);
         }
+        // Secondary motion should remain readable, with smaller steps than tendril bends.
+        float motionGain = b.kind == "Tendril" ? 6f
+            : b.kind == "Thigh" || b.kind == "Shin" || b.kind == "Foot" ? 3f : 4f;
+        euler *= motionGain;
     }
 
     private static Material MakeMaterial(string stem)
