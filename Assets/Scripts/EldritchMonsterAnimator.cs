@@ -1,0 +1,97 @@
+using UnityEngine;
+
+[DisallowMultipleComponent]
+[RequireComponent(typeof(Animator))]
+public sealed class EldritchMonsterAnimator : MonoBehaviour
+{
+    public enum Motion { Idle, Walk, Attack, Death, Spawn }
+
+    [SerializeField] private Transform movementRoot;
+    [SerializeField] private bool detectMovement = true;
+    [SerializeField] private bool spawnOnStart = true;
+    [SerializeField] private bool showcase;
+    [SerializeField] private Motion showcaseMotion;
+    [SerializeField, Min(0.01f)] private float movementThreshold = 0.05f;
+
+    private Animator animator;
+    private Health health;
+    private Vector3 lastPosition;
+    private Motion current;
+    private float elapsed;
+    private bool initialized;
+
+    public Motion CurrentMotion => current;
+
+    private void Awake()
+    {
+        animator = GetComponent<Animator>();
+        if (movementRoot == null) movementRoot = transform.parent != null ? transform.parent : transform;
+        health = GetComponentInParent<Health>();
+        lastPosition = movementRoot.position;
+        if (animator.runtimeAnimatorController == null)
+        {
+            Debug.LogError("Assign the Eldritch Monster animation controller.", this);
+            enabled = false;
+        }
+    }
+
+    private void Start()
+    {
+        Play(showcase ? showcaseMotion : spawnOnStart ? Motion.Spawn : Motion.Idle);
+    }
+
+    private void Update()
+    {
+        elapsed += Time.deltaTime;
+        Vector3 displacement = movementRoot.position - lastPosition;
+        lastPosition = movementRoot.position;
+        if (showcase)
+        {
+            if (current != Motion.Idle && current != Motion.Walk && elapsed > Duration(current) + 0.8f)
+                Play(showcaseMotion, true);
+            return;
+        }
+        if (health != null && health.GetHealth() <= 0) { Die(); return; }
+        if (current == Motion.Death) return;
+        if (current == Motion.Attack || current == Motion.Spawn)
+        {
+            if (elapsed < Duration(current)) return;
+            Play(Motion.Idle);
+        }
+        if (detectMovement && Time.deltaTime > 0f)
+            Play(displacement.magnitude / Time.deltaTime > movementThreshold ? Motion.Walk : Motion.Idle);
+    }
+
+    public void Play(Motion motion, bool restart = false)
+    {
+        if (animator == null) animator = GetComponent<Animator>();
+        if (animator.runtimeAnimatorController == null || (!restart && initialized && current == motion)) return;
+        current = motion;
+        elapsed = 0f;
+        if (!initialized || restart) animator.Play(motion.ToString(), 0, 0f);
+        else animator.CrossFadeInFixedTime(motion.ToString(), motion == Motion.Death ? 0.12f : 0.18f, 0, 0f);
+        initialized = true;
+    }
+
+    [ContextMenu("Animations/Attack")]
+    public void Attack() { if (current != Motion.Death) Play(Motion.Attack, true); }
+    [ContextMenu("Animations/Death")]
+    public void Die() { Play(Motion.Death); }
+    [ContextMenu("Animations/Spawn")]
+    public void Spawn() { Play(Motion.Spawn, true); }
+    public void Walk() { if (current != Motion.Death) Play(Motion.Walk); }
+    public void Idle() { if (current != Motion.Death) Play(Motion.Idle); }
+
+    public static float Duration(Motion motion)
+    {
+        switch (motion)
+        {
+            case Motion.Idle: return 3f;
+            case Motion.Walk: return 1.2f;
+            case Motion.Attack: return 1.5f;
+            case Motion.Death: return 2.4f;
+            case Motion.Spawn: return 2.8f;
+            default: return 1f;
+        }
+    }
+}
