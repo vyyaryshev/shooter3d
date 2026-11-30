@@ -86,11 +86,11 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     {
         switch (motion)
         {
-            case Motion.Idle: return 6f;
-            case Motion.Walk: return 5f;
-            case Motion.Attack: return 3f;
-            case Motion.Death: return 6f;
-            case Motion.Spawn: return 5f;
+            case Motion.Idle: return 4.5f;
+            case Motion.Walk: return 4f;
+            case Motion.Attack: return 2.5f;
+            case Motion.Death: return 5f;
+            case Motion.Spawn: return 4f;
             default: return 1f;
         }
     }

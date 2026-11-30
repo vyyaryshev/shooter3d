@@ -312,7 +312,14 @@ public static class BuildEldritchMonster
         float jointWeight = 0.65f + b.joint * 0.12f;
         if (b.kind == "Spine" || b.kind == "Chest") euler.x = Mathf.Sin(phase) * 0.045f;
         if (b.kind == "Head") euler = new Vector3(0.06f * Mathf.Sin(phase), 0.08f * Mathf.Sin(phase), 0);
-        if (b.kind == "Tendril") euler = new Vector3(sway * 0.065f, Mathf.Sin(phase + b.chain - b.joint * 0.6f) * 0.045f, sway * 0.12f) * jointWeight;
+        if (b.kind == "Tendril")
+        {
+            // Separate phases on all three axes carry a depth wave along each tendril.
+            // X/Y rotations move the mostly sideways branches out of the body's plane.
+            float depthBend = Mathf.Sin(phase + b.chain * 0.85f - b.joint * 0.65f + b.side * 0.8f);
+            float depthTwist = Mathf.Cos(phase + b.chain * 0.7f - b.joint * 0.5f + b.side * 0.6f);
+            euler = new Vector3(depthBend * 0.22f, depthTwist * 0.24f, sway * 0.18f) * jointWeight;
+        }
         float step = Mathf.Sin(phase + (b.side < 0 ? Mathf.PI : 0f));
         if (b.kind == "Thigh") euler.x = step * 0.025f;
         if (b.kind == "Shin") euler.x = step * 0.035f;
