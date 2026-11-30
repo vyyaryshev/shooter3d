@@ -94,7 +94,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
         float duration = clip.length + (clip.isLooping ? 0f : 0.8f);
         float time = Mathf.Min((float)(EditorApplication.timeSinceStartup - started) % duration, clip.length);
         clip.SampleAnimation(model, time);
-        model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose();
+        model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose(preview.camera);
         if (Event.current.type != EventType.Repaint) return;
         preview.BeginPreview(rect, GUIStyle.none);
         preview.Render(true);
@@ -109,7 +109,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
         for (int i = 0; i <= 4; i++)
         {
             clip.SampleAnimation(model, clip.length * i / 4f);
-            model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose();
+            model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose(preview.camera);
             renderer.BakeMesh(posedMesh);
             if (i == 0) bounds = posedMesh.bounds;
             else bounds.Encapsulate(posedMesh.bounds);

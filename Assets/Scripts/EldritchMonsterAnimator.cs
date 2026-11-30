@@ -23,12 +23,14 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     private float elapsed;
     private bool initialized;
     private EldritchTendrilDeformation tendrilDeformation;
+    private Camera viewCamera;
 
     public Motion CurrentMotion => current;
 
     private void Awake()
     {
         animator = GetComponent<Animator>();
+        viewCamera = Camera.main;
         if (movementRoot == null) movementRoot = transform.parent != null ? transform.parent : transform;
         health = GetComponentInParent<Health>();
         lastPosition = movementRoot.position;
@@ -51,7 +53,7 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
 
     private void LateUpdate() { ApplyTendrilPose(); }
 
-    public void ApplyTendrilPose()
+    public void ApplyTendrilPose(Camera previewCamera = null)
     {
         if (tendrilDeformation == null)
         {
@@ -61,7 +63,7 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
         tendrilPoses[0] = tendrilPose0; tendrilPoses[1] = tendrilPose1; tendrilPoses[2] = tendrilPose2;
         tendrilPoses[3] = tendrilPose3; tendrilPoses[4] = tendrilPose4; tendrilPoses[5] = tendrilPose5;
         tendrilPoses[6] = tendrilPose6; tendrilPoses[7] = tendrilPose7; tendrilPoses[8] = tendrilPose8; tendrilPoses[9] = tendrilPose9;
-        tendrilDeformation.Apply(tendrilPoses);
+        tendrilDeformation.Apply(tendrilPoses, previewCamera != null ? previewCamera : viewCamera);
     }
 
     public void ReleaseTendrilMesh()
