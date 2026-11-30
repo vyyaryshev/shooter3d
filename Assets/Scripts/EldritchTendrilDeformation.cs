@@ -409,8 +409,32 @@ internal sealed class EldritchTendrilDeformation : IDisposable
         float extension = Mathf.Max(0f, pose) * 0.1f;
         float axial = branch.length * (Mathf.Sin(angle * along) / angle + extension * along * along);
         float bend = branch.length * (1f - Mathf.Cos(angle * along)) / angle;
+        float heading = angle * along;
+        const float tipStart = 0.55f;
+        if (along > tipStart)
+        {
+            // Continue the centre line with stronger distal curvature. Rotate each section
+            // with its tangent so the tip bends without scaling its cross-section.
+            float tipCurvature = angle - pose * 45f * branch.variation * Mathf.Deg2Rad / (1f - tipStart);
+            float startHeading = angle * tipStart;
+            float distance = along - tipStart;
+            heading = startHeading + tipCurvature * distance;
+            float tipAxial, tipBend;
+            if (Mathf.Abs(tipCurvature) < 0.00001f)
+            {
+                tipAxial = distance * Mathf.Cos(startHeading);
+                tipBend = distance * Mathf.Sin(startHeading);
+            }
+            else
+            {
+                tipAxial = (Mathf.Sin(heading) - Mathf.Sin(startHeading)) / tipCurvature;
+                tipBend = (Mathf.Cos(startHeading) - Mathf.Cos(heading)) / tipCurvature;
+            }
+            axial = branch.length * (Mathf.Sin(startHeading) / angle + tipAxial + extension * along * along);
+            bend = branch.length * ((1f - Mathf.Cos(startHeading)) / angle + tipBend);
+        }
         position = branch.root + branch.axis * axial + branch.direction * bend;
-        tangent = branch.axis * (Mathf.Cos(angle * along) + 2f * extension * along) + branch.direction * Mathf.Sin(angle * along);
+        tangent = branch.axis * (Mathf.Cos(heading) + 2f * extension * along) + branch.direction * Mathf.Sin(heading);
     }
 
     public void Dispose()
