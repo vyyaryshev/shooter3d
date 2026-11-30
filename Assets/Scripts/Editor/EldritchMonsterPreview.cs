@@ -12,12 +12,16 @@ public sealed class EldritchMonsterPreview : EditorWindow
     private double started;
     private const string Folder = "Assets/EldritchMonster/";
 
-    [MenuItem("Tools/Eldritch Monster/Animation Preview")]
+    [MenuItem("Tools/Eldritch Monster/Animation Preview %&m")]
     public static void Open()
     {
         var window = GetWindow<EldritchMonsterPreview>(true, "Monster Animations", true);
         window.minSize = new Vector2(620f, 640f);
-        window.Show();
+        Rect editor = EditorGUIUtility.GetMainWindowPosition();
+        window.ShowUtility();
+        window.position = new Rect(editor.center.x - 360f, editor.center.y - 380f, 720f, 760f);
+        window.Focus();
+        window.Repaint();
     }
 
     private void OnEnable() { started = EditorApplication.timeSinceStartup; }

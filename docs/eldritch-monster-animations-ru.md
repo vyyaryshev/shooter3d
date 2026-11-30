@@ -6,7 +6,7 @@
 
 ## Просмотр без Play Mode
 
-Открой `Tools → Eldritch Monster → Animation Preview`. Кнопки Idle, Walk, Attack, Death и Spawn переключают анимации. Предпросмотр работает на отдельной копии модели и не меняет сцену.
+Открой `Tools → Eldritch Monster → Animation Preview` или нажми `Ctrl+Alt+M` в Unity. Окно появляется по центру Editor и получает фокус. Кнопки Idle, Walk, Attack, Death и Spawn переключают анимации. Предпросмотр работает на отдельной копии модели и не меняет сцену.
 
 Все клипы, контроллер, mesh, материал и текстуры находятся в `Assets/EldritchMonster`. Отдельная сцена `MonsterAnimations.unity` показывает пять экземпляров с разными анимациями. В ней Spawn, Attack и Death повторяются с паузой для демонстрации.
 
