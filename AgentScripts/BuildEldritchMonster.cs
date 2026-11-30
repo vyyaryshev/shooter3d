@@ -21,7 +21,8 @@ public static class BuildEldritchMonster
         public int side, chain, joint;
     }
     private static readonly List<Bone> bones = new List<Bone>();
-    private static readonly string[] TendrilShapes = { "TendrilSideSin", "TendrilSideCos", "TendrilDepthSin", "TendrilDepthCos" };
+    private static readonly string[] TendrilShapes = { "TendrilCurlA", "TendrilReachA", "TendrilCurlB", "TendrilReachB" };
+    private static readonly string[] LegacyTendrilShapes = { "TendrilSideSin", "TendrilSideCos", "TendrilDepthSin", "TendrilDepthCos" };
 
     public static string RebuildAnimations()
     {
@@ -309,16 +310,14 @@ public static class BuildEldritchMonster
             for (int frame = 0; frame <= frames; frame++)
             {
                 float u = frame / (float)frames;
-                float phase = u * Mathf.PI * 2f + (shape >= 2 ? Mathf.PI * 0.5f : 0f);
+                float curl = TendrilCurlAmount(Mathf.Repeat(u + (shape >= 2 ? 0.32f : 0f), 1f));
                 float envelope = 1f;
                 if (state == EldritchMonsterAnimator.Motion.Death)
                     envelope = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.9f));
                 if (state == EldritchMonsterAnimator.Motion.Spawn)
                     envelope = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.75f));
-                if (state == EldritchMonsterAnimator.Motion.Attack)
-                    envelope += 0.2f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - 0.3f) / 0.6f));
-                float wave = shape % 2 == 0 ? Mathf.Sin(phase) : Mathf.Cos(phase);
-                curve.AddKey(length * u, 100f * envelope * wave);
+                float poseWeight = shape % 2 == 0 ? curl : 1f - curl;
+                curve.AddKey(length * u, 100f * envelope * poseWeight);
             }
             for (int key = 0; key < curve.length; key++)
             {
@@ -337,27 +336,19 @@ public static class BuildEldritchMonster
     private static void Pose(Bone b, EldritchMonsterAnimator.Motion state, float u, out Vector3 euler, out Vector3 offset, out Vector3 scale)
     {
         float phase = u * Mathf.PI * 2f;
-        float sway = Mathf.Sin(phase + b.chain * 0.7f - b.joint * 0.55f + (b.side < 0 ? Mathf.PI : 0f));
         euler = Vector3.zero; offset = Vector3.zero; scale = Vector3.one;
+        // Tendrils change shape through their curled/reaching geometry poses, not bone waving.
+        if (b.kind == "Tendril") return;
         // Keep amplitudes relative to the model, independent of its scene scale.
-        float jointWeight = 0.65f + b.joint * 0.12f;
         if (b.kind == "Spine" || b.kind == "Chest") euler.x = Mathf.Sin(phase) * 0.045f;
         if (b.kind == "Head") euler = new Vector3(0.06f * Mathf.Sin(phase), 0.08f * Mathf.Sin(phase), 0);
-        if (b.kind == "Tendril")
-        {
-            // Separate phases on all three axes carry a depth wave along each tendril.
-            // X/Y rotations move the mostly sideways branches out of the body's plane.
-            float depthBend = Mathf.Sin(phase + b.chain * 0.85f - b.joint * 0.65f + b.side * 0.8f);
-            float depthTwist = Mathf.Cos(phase + b.chain * 0.7f - b.joint * 0.5f + b.side * 0.6f);
-            euler = new Vector3(depthBend * 0.22f, depthTwist * 0.24f, sway * 0.18f) * jointWeight;
-        }
         float step = Mathf.Sin(phase + (b.side < 0 ? Mathf.PI : 0f));
         if (b.kind == "Thigh") euler.x = step * 0.025f;
         if (b.kind == "Shin") euler.x = step * 0.035f;
         if (b.kind == "Foot") euler.x = -step * 0.015f;
         if (state == EldritchMonsterAnimator.Motion.Idle || state == EldritchMonsterAnimator.Motion.Walk)
         {
-            // Walking keeps exactly the idle tendril wave; only the legs add a restrained shuffle.
+            // Walking reuses the idle tendril poses; only the legs add a restrained shuffle.
             if (state == EldritchMonsterAnimator.Motion.Walk)
             {
                 if (b.kind == "Thigh") euler.x += step * 0.5f;
@@ -371,7 +362,6 @@ public static class BuildEldritchMonster
             float hit = Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - 0.3f) / 0.6f));
             if (b.kind == "Spine" || b.kind == "Chest") euler.x += -0.08f * wind + 0.18f * hit;
             if (b.kind == "Head") euler.x += 0.08f * wind - 0.12f * hit;
-            if (b.kind == "Tendril") euler += new Vector3(-0.04f * wind + 0.08f * hit, b.side * (0.06f * wind - 0.16f * hit), b.side * (0.08f * wind - 0.09f * hit)) * jointWeight;
             if (b.kind == "Shin") euler.x += 0.1f * wind;
         }
         else if (state == EldritchMonsterAnimator.Motion.Death)
@@ -380,7 +370,6 @@ public static class BuildEldritchMonster
             euler *= 1f - settle;
             if (b.kind == "Spine" || b.kind == "Chest") euler.x += 0.3f * settle;
             if (b.kind == "Head") euler.x += 0.45f * settle;
-            if (b.kind == "Tendril") euler += new Vector3(0.08f, -b.side * 0.06f, b.side * 0.12f) * jointWeight * settle;
             if (b.kind == "Thigh") euler.x -= 0.2f * settle;
             if (b.kind == "Shin") euler.x += 0.55f * settle;
             if (b.kind == "Foot") euler.x -= 0.15f * settle;
@@ -391,24 +380,26 @@ public static class BuildEldritchMonster
             euler *= emerge;
             if (b.kind == "Spine" || b.kind == "Chest") euler.x += 0.12f * (1f - emerge);
             if (b.kind == "Head") euler.x -= 0.18f * (1f - emerge);
-            if (b.kind == "Tendril")
-            {
-                float unfold = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - b.chain * 0.025f) / 0.85f));
-                euler += new Vector3(0.09f, b.side * 0.12f, b.side * 0.25f) * jointWeight * (1f - unfold);
-            }
             if (b.kind == "Shin") euler.x += 0.25f * (1f - emerge);
         }
         // Secondary motion should remain readable, with smaller steps than tendril bends.
-        float motionGain = b.kind == "Tendril" ? 6f
-            : b.kind == "Thigh" || b.kind == "Shin" || b.kind == "Foot" ? 3f : 4f;
+        float motionGain = b.kind == "Thigh" || b.kind == "Shin" || b.kind == "Foot" ? 3f : 4f;
         euler *= motionGain;
-        if (b.kind == "Tendril") euler *= 0.15f;
+    }
+
+    private static float TendrilCurlAmount(float phase)
+    {
+        // Settle into a curled pose, reach out, hold, then curl again. No traveling ripple.
+        if (phase < 0.15f) return 1f;
+        if (phase < 0.45f) return 1f - Mathf.SmoothStep(0f, 1f, (phase - 0.15f) / 0.3f);
+        if (phase < 0.65f) return 0f;
+        return Mathf.SmoothStep(0f, 1f, (phase - 0.65f) / 0.35f);
     }
 
     private static void MakeTendrilShapes(Mesh mesh)
     {
         for (int shape = 0; shape < mesh.blendShapeCount; shape++)
-            if (!TendrilShapes.Contains(mesh.GetBlendShapeName(shape)))
+            if (!TendrilShapes.Contains(mesh.GetBlendShapeName(shape)) && !LegacyTendrilShapes.Contains(mesh.GetBlendShapeName(shape)))
                 throw new InvalidOperationException("Preserve unknown user blend shapes before rebuilding this mesh.");
         Vector3[] vertices = mesh.vertices;
         BoneWeight[] weights = mesh.boneWeights;
@@ -430,10 +421,10 @@ public static class BuildEldritchMonster
         for (int v = 0; v < vertices.Length; v++)
         {
             BoneWeight weight = weights[v];
-            AccumulateTendrilWave(deltas, v, vertices[v], weight.boneIndex0, weight.weight0, roots, axes, lengths);
-            AccumulateTendrilWave(deltas, v, vertices[v], weight.boneIndex1, weight.weight1, roots, axes, lengths);
-            AccumulateTendrilWave(deltas, v, vertices[v], weight.boneIndex2, weight.weight2, roots, axes, lengths);
-            AccumulateTendrilWave(deltas, v, vertices[v], weight.boneIndex3, weight.weight3, roots, axes, lengths);
+            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex0, weight.weight0, roots, axes, lengths);
+            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex1, weight.weight1, roots, axes, lengths);
+            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex2, weight.weight2, roots, axes, lengths);
+            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex3, weight.weight3, roots, axes, lengths);
         }
         mesh.ClearBlendShapes();
         Mesh normalMesh = UnityEngine.Object.Instantiate(mesh);
@@ -443,41 +434,49 @@ public static class BuildEldritchMonster
             Vector3[] baseNormals = normalMesh.normals;
             for (int shape = 0; shape < TendrilShapes.Length; shape++)
             {
-                foreach (float sign in new[] { -1f, 1f })
+                var frameVertices = new Vector3[vertices.Length];
+                var deltaVertices = new Vector3[vertices.Length];
+                var deltaNormals = new Vector3[vertices.Length];
+                for (int v = 0; v < vertices.Length; v++)
                 {
-                    var frameVertices = new Vector3[vertices.Length];
-                    var deltaVertices = new Vector3[vertices.Length];
-                    var deltaNormals = new Vector3[vertices.Length];
-                    for (int v = 0; v < vertices.Length; v++)
-                    {
-                        deltaVertices[v] = deltas[shape][v] * sign;
-                        frameVertices[v] = vertices[v] + deltaVertices[v];
-                    }
-                    normalMesh.vertices = frameVertices;
-                    normalMesh.RecalculateNormals();
-                    Vector3[] frameNormals = normalMesh.normals;
-                    for (int v = 0; v < vertices.Length; v++)
-                        deltaNormals[v] = frameNormals[v] - baseNormals[v];
-                    mesh.AddBlendShapeFrame(TendrilShapes[shape], 100f * sign, deltaVertices, deltaNormals, null);
+                    deltaVertices[v] = deltas[shape][v];
+                    frameVertices[v] = vertices[v] + deltaVertices[v];
                 }
+                normalMesh.vertices = frameVertices;
+                normalMesh.RecalculateNormals();
+                Vector3[] frameNormals = normalMesh.normals;
+                for (int v = 0; v < vertices.Length; v++)
+                    deltaNormals[v] = frameNormals[v] - baseNormals[v];
+                mesh.AddBlendShapeFrame(TendrilShapes[shape], 100f, deltaVertices, deltaNormals, null);
             }
         }
         finally { UnityEngine.Object.DestroyImmediate(normalMesh); }
     }
 
-    private static void AccumulateTendrilWave(Vector3[][] deltas, int vertex, Vector3 point, int bone, float weight,
+    private static void AccumulateTendrilPose(Vector3[][] deltas, int vertex, Vector3 point, int bone, float weight,
         Vector3[] roots, Vector3[] axes, float[] lengths)
     {
         if (weight <= 0f || bones[bone].kind != "Tendril") return;
         float along = Mathf.Clamp01(Vector3.Dot(point - roots[bone], axes[bone]) / Mathf.Max(0.01f, lengths[bone]));
-        // Zero displacement and slope at the attachment; the moving S-bend grows toward the tip.
-        float envelope = Mathf.SmoothStep(0f, 1f, along) * (0.35f + 0.65f * along) * weight;
-        float phase = along * Mathf.PI * 2.3f + bones[bone].chain * 0.8f + bones[bone].side * 1.1f;
+        // A continuous circular bend changes the whole silhouette and retracts the end toward its base.
+        // Its displacement and derivative both vanish at the attachment, preserving the anchored root.
+        int group = (bones[bone].chain + (bones[bone].side < 0 ? 0 : 1)) % 2;
+        float variation = 0.85f + bones[bone].chain * 0.05f;
+        float bendSide = bones[bone].chain % 2 == 0 ? 1f : -1f;
         Vector3 lateral = Vector3.Cross(Vector3.forward, axes[bone]).normalized;
-        deltas[0][vertex] += lateral * (0.10f * envelope * Mathf.Cos(phase));
-        deltas[1][vertex] -= lateral * (0.10f * envelope * Mathf.Sin(phase));
-        deltas[2][vertex] += Vector3.forward * (0.075f * envelope * Mathf.Cos(phase + 0.7f));
-        deltas[3][vertex] -= Vector3.forward * (0.075f * envelope * Mathf.Sin(phase + 0.7f));
+        Vector3 curlDirection = (lateral * bendSide + Vector3.forward * (bones[bone].side * 0.65f)).normalized;
+        Vector3 reachDirection = (-lateral * bendSide - Vector3.forward * (bones[bone].side * 0.8f)).normalized;
+        deltas[group * 2][vertex] += CurvedOffset(axes[bone], curlDirection, lengths[bone], along, 42f * variation) * weight;
+        deltas[group * 2 + 1][vertex] += (CurvedOffset(axes[bone], reachDirection, lengths[bone], along, 22f * variation)
+            + axes[bone] * (0.1f * lengths[bone] * along * along)) * weight;
+    }
+
+    private static Vector3 CurvedOffset(Vector3 axis, Vector3 bendDirection, float length, float along, float degrees)
+    {
+        float angle = degrees * Mathf.Deg2Rad;
+        float axial = length * (Mathf.Sin(angle * along) / angle - along);
+        float bend = length * (1f - Mathf.Cos(angle * along)) / angle;
+        return axis * axial + bendDirection * bend;
     }
 
     private static Material MakeMaterial(string stem)

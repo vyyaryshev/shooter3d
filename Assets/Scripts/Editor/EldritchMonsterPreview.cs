@@ -10,6 +10,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
     private Mesh posedMesh;
     private EldritchMonsterAnimator.Motion motion;
     private double started;
+    private double lastRepaint;
     private const string Folder = "Assets/EldritchMonster/";
 
     [MenuItem("Tools/Eldritch Monster/Animation Preview %&m")]
@@ -24,14 +25,26 @@ public sealed class EldritchMonsterPreview : EditorWindow
         window.Repaint();
     }
 
-    private void OnEnable() { started = EditorApplication.timeSinceStartup; }
+    private void OnEnable()
+    {
+        started = EditorApplication.timeSinceStartup;
+        EditorApplication.update -= AnimatePreview;
+        EditorApplication.update += AnimatePreview;
+    }
     private void OnDisable()
     {
+        EditorApplication.update -= AnimatePreview;
         if (preview != null) preview.Cleanup();
         if (posedMesh != null) DestroyImmediate(posedMesh);
         preview = null; model = null; posedMesh = null;
     }
-    private void OnInspectorUpdate() { Repaint(); }
+    private void AnimatePreview()
+    {
+        double now = EditorApplication.timeSinceStartup;
+        if (now - lastRepaint < 1.0 / 30.0) return;
+        lastRepaint = now;
+        Repaint();
+    }
 
     private bool Prepare()
     {
@@ -88,7 +101,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
 
     private void FrameClip()
     {
-        // Include the whole fall, so Death stays visible when the monster lies down.
+        // Fit the full clip so all curled and extended poses remain visible.
         var renderer = model.GetComponent<SkinnedMeshRenderer>();
         Bounds bounds = new Bounds();
         for (int i = 0; i <= 4; i++)
