@@ -23,14 +23,12 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     private float elapsed;
     private bool initialized;
     private EldritchTendrilDeformation tendrilDeformation;
-    private Camera viewCamera;
 
     public Motion CurrentMotion => current;
 
     private void Awake()
     {
         animator = GetComponent<Animator>();
-        viewCamera = Camera.main;
         if (movementRoot == null) movementRoot = transform.parent != null ? transform.parent : transform;
         health = GetComponentInParent<Health>();
         lastPosition = movementRoot.position;
@@ -55,6 +53,7 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
 
     public void ApplyTendrilPose(Camera previewCamera = null)
     {
+        // Keep the existing preview API; geometry is now independent of its camera.
         if (tendrilDeformation == null)
         {
             if (!TryGetComponent(out SkinnedMeshRenderer renderer) || renderer.sharedMesh == null) return;
@@ -63,7 +62,7 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
         tendrilPoses[0] = tendrilPose0; tendrilPoses[1] = tendrilPose1; tendrilPoses[2] = tendrilPose2;
         tendrilPoses[3] = tendrilPose3; tendrilPoses[4] = tendrilPose4; tendrilPoses[5] = tendrilPose5;
         tendrilPoses[6] = tendrilPose6; tendrilPoses[7] = tendrilPose7; tendrilPoses[8] = tendrilPose8; tendrilPoses[9] = tendrilPose9;
-        tendrilDeformation.Apply(tendrilPoses, previewCamera != null ? previewCamera : viewCamera);
+        tendrilDeformation.Apply(tendrilPoses);
     }
 
     public void ReleaseTendrilMesh()
