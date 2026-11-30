@@ -13,6 +13,7 @@ public static class BuildEldritchMonster
 {
     public const string Folder = "Assets/EldritchMonster/";
     private const float Height = 3.4f;
+    private const float WalkStrideGain = 1.3f;
     private sealed class Bone
     {
         public Transform transform;
@@ -23,6 +24,53 @@ public static class BuildEldritchMonster
     private static readonly List<Bone> bones = new List<Bone>();
     private static readonly string[] TendrilShapes = { "TendrilCurlA", "TendrilReachA", "TendrilCurlB", "TendrilReachB" };
     private static readonly string[] LegacyTendrilShapes = { "TendrilSideSin", "TendrilSideCos", "TendrilDepthSin", "TendrilDepthCos" };
+
+    public static string UpdateWalkStride()
+    {
+        var source = UnityEngine.Object.FindObjectsByType<EldritchMonsterAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+            .FirstOrDefault(m => m.gameObject.scene.path == "Assets/Scenes/bossfight 1.unity");
+        if (source == null) throw new InvalidOperationException("Open bossfight 1 with the animated monster first.");
+        var walk = AssetDatabase.LoadAssetAtPath<AnimationClip>(Folder + "Walk.anim");
+        if (walk == null || !Mathf.Approximately(walk.length, EldritchMonsterAnimator.Duration(EldritchMonsterAnimator.Motion.Walk)))
+            throw new InvalidOperationException("Expected the existing 3.3 second Walk clip.");
+        string backup = "Temp/EldritchWalkBackup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+        Directory.CreateDirectory(backup);
+        File.Copy(Folder + "Walk.anim", backup + "/Walk.anim");
+        File.Copy(Folder + "Walk.anim.meta", backup + "/Walk.anim.meta");
+        var preview = new PreviewRenderUtility();
+        AnimationClip generated = null;
+        try
+        {
+            var copy = UnityEngine.Object.Instantiate(source.gameObject);
+            preview.AddSingleGO(copy);
+            copy.GetComponent<Animator>().enabled = false;
+            copy.GetComponent<EldritchMonsterAnimator>().enabled = false;
+            bones.Clear();
+            foreach (Transform t in copy.GetComponent<SkinnedMeshRenderer>().bones)
+            {
+                int side = t.name.StartsWith("Left") ? -1 : t.name.StartsWith("Right") ? 1 : 0;
+                if (side == 0) continue;
+                string kind = t.name.Substring(side < 0 ? 4 : 5);
+                if (kind == "Thigh" || kind == "Shin" || kind == "Foot")
+                    bones.Add(new Bone { transform = t, kind = kind, side = side });
+            }
+            if (bones.Count != 6) throw new InvalidOperationException("Expected both thighs, shins and feet.");
+            generated = MakeClip(copy, EldritchMonsterAnimator.Motion.Walk);
+            var bindings = AnimationUtility.GetCurveBindings(generated)
+                .Where(b => b.type == typeof(Transform) && b.propertyName.StartsWith("m_LocalRotation.")).ToArray();
+            AnimationUtility.SetEditorCurves(walk, bindings, bindings.Select(b => AnimationUtility.GetEditorCurve(generated, b)).ToArray());
+            EditorUtility.SetDirty(walk);
+            AssetDatabase.SaveAssetIfDirty(walk);
+        }
+        finally
+        {
+            if (generated != null) UnityEngine.Object.DestroyImmediate(generated);
+            preview.Cleanup();
+        }
+        foreach (var window in Resources.FindObjectsOfTypeAll<EldritchMonsterPreview>()) window.Close();
+        EldritchMonsterPreview.Open();
+        return "Updated only Walk leg rotation curves; duration, tendrils and other clips preserved. Backup: " + backup;
+    }
 
     public static string RebuildAnimations()
     {
@@ -351,9 +399,9 @@ public static class BuildEldritchMonster
             // Walking reuses the idle tendril poses; only the legs add a restrained shuffle.
             if (state == EldritchMonsterAnimator.Motion.Walk)
             {
-                if (b.kind == "Thigh") euler.x += step * 0.5f;
-                if (b.kind == "Shin") euler.x += Mathf.Max(0f, -step) * 0.65f;
-                if (b.kind == "Foot") euler.x -= step * 0.22f;
+                if (b.kind == "Thigh") euler.x += step * (0.5f * WalkStrideGain);
+                if (b.kind == "Shin") euler.x += Mathf.Max(0f, -step) * (0.65f * WalkStrideGain);
+                if (b.kind == "Foot") euler.x -= step * (0.22f * WalkStrideGain);
             }
         }
         else if (state == EldritchMonsterAnimator.Motion.Attack)
