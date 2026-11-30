@@ -12,8 +12,9 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     [SerializeField] private bool showcase;
     [SerializeField] private Motion showcaseMotion;
     [SerializeField, Min(0.01f)] private float movementThreshold = 0.05f;
-    [SerializeField, HideInInspector] private float tendrilPoseA;
-    [SerializeField, HideInInspector] private float tendrilPoseB;
+    [SerializeField, HideInInspector] private float tendrilPose0, tendrilPose1, tendrilPose2, tendrilPose3, tendrilPose4;
+    [SerializeField, HideInInspector] private float tendrilPose5, tendrilPose6, tendrilPose7, tendrilPose8, tendrilPose9;
+    private readonly float[] tendrilPoses = new float[10];
 
     private Animator animator;
     private Health health;
@@ -57,7 +58,10 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
             if (!TryGetComponent(out SkinnedMeshRenderer renderer) || renderer.sharedMesh == null) return;
             tendrilDeformation = new EldritchTendrilDeformation(renderer);
         }
-        tendrilDeformation.Apply(tendrilPoseA, tendrilPoseB);
+        tendrilPoses[0] = tendrilPose0; tendrilPoses[1] = tendrilPose1; tendrilPoses[2] = tendrilPose2;
+        tendrilPoses[3] = tendrilPose3; tendrilPoses[4] = tendrilPose4; tendrilPoses[5] = tendrilPose5;
+        tendrilPoses[6] = tendrilPose6; tendrilPoses[7] = tendrilPose7; tendrilPoses[8] = tendrilPose8; tendrilPoses[9] = tendrilPose9;
+        tendrilDeformation.Apply(tendrilPoses);
     }
 
     public void ReleaseTendrilMesh()

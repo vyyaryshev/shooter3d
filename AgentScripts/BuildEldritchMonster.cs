@@ -304,26 +304,27 @@ public static class BuildEldritchMonster
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), properties[c]), curves[c]);
             }
         }
-        for (int group = 0; group < 2; group++)
+        for (int tendril = 0; tendril < 10; tendril++)
         {
             var curve = new AnimationCurve();
             for (int frame = 0; frame <= frames; frame++)
             {
                 float u = frame / (float)frames;
-                float curl = TendrilCurlAmount(Mathf.Repeat(u + (group == 1 ? 0.32f : 0f), 1f));
+                float curl = TendrilCurlAmount(Mathf.Repeat(u + tendril * 0.61803398875f, 1f), tendril);
                 float envelope = 1f;
                 if (state == EldritchMonsterAnimator.Motion.Death)
                     envelope = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.9f));
                 if (state == EldritchMonsterAnimator.Motion.Spawn)
                     envelope = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.75f));
-                curve.AddKey(length * u, envelope * (1f - 2f * curl));
+                float amplitude = 0.78f + 0.22f * Mathf.Repeat(tendril * 0.41421356f + 0.37f, 1f);
+                curve.AddKey(length * u, envelope * amplitude * (1f - 2f * curl));
             }
             for (int key = 0; key < curve.length; key++)
             {
                 AnimationUtility.SetKeyLeftTangentMode(curve, key, AnimationUtility.TangentMode.ClampedAuto);
                 AnimationUtility.SetKeyRightTangentMode(curve, key, AnimationUtility.TangentMode.ClampedAuto);
             }
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(EldritchMonsterAnimator), group == 0 ? "tendrilPoseA" : "tendrilPoseB"), curve);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(EldritchMonsterAnimator), "tendrilPose" + tendril), curve);
         }
         clip.EnsureQuaternionContinuity();
         var settings = AnimationUtility.GetAnimationClipSettings(clip);
@@ -386,13 +387,16 @@ public static class BuildEldritchMonster
         euler *= motionGain;
     }
 
-    private static float TendrilCurlAmount(float phase)
+    private static float TendrilCurlAmount(float phase, int tendril)
     {
         // Settle into a curled pose, reach out, hold, then curl again. No traveling ripple.
-        if (phase < 0.15f) return 1f;
-        if (phase < 0.45f) return 1f - Mathf.SmoothStep(0f, 1f, (phase - 0.15f) / 0.3f);
-        if (phase < 0.65f) return 0f;
-        return Mathf.SmoothStep(0f, 1f, (phase - 0.65f) / 0.35f);
+        float holdCurl = 0.08f + 0.1f * Mathf.Repeat(tendril * 0.41421356f + 0.17f, 1f);
+        float reachAt = holdCurl + 0.24f + 0.08f * Mathf.Repeat(tendril * 0.7320508f + 0.4f, 1f);
+        float returnAt = reachAt + 0.12f + 0.08f * Mathf.Repeat(tendril * 0.2360679f + 0.3f, 1f);
+        if (phase < holdCurl) return 1f;
+        if (phase < reachAt) return 1f - Mathf.SmoothStep(0f, 1f, (phase - holdCurl) / (reachAt - holdCurl));
+        if (phase < returnAt) return 0f;
+        return Mathf.SmoothStep(0f, 1f, (phase - returnAt) / (1f - returnAt));
     }
 
     private static void PrepareTendrilMesh(Mesh mesh)
