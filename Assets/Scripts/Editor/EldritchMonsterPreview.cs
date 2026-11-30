@@ -34,6 +34,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
     private void OnDisable()
     {
         EditorApplication.update -= AnimatePreview;
+        if (model != null) model.GetComponent<EldritchMonsterAnimator>().ReleaseTendrilMesh();
         if (preview != null) preview.Cleanup();
         if (posedMesh != null) DestroyImmediate(posedMesh);
         preview = null; model = null; posedMesh = null;
@@ -93,6 +94,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
         float duration = clip.length + (clip.isLooping ? 0f : 0.8f);
         float time = Mathf.Min((float)(EditorApplication.timeSinceStartup - started) % duration, clip.length);
         clip.SampleAnimation(model, time);
+        model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose();
         if (Event.current.type != EventType.Repaint) return;
         preview.BeginPreview(rect, GUIStyle.none);
         preview.Render(true);
@@ -107,6 +109,7 @@ public sealed class EldritchMonsterPreview : EditorWindow
         for (int i = 0; i <= 4; i++)
         {
             clip.SampleAnimation(model, clip.length * i / 4f);
+            model.GetComponent<EldritchMonsterAnimator>().ApplyTendrilPose();
             renderer.BakeMesh(posedMesh);
             if (i == 0) bounds = posedMesh.bounds;
             else bounds.Encapsulate(posedMesh.bounds);

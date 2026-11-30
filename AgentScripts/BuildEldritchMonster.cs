@@ -66,7 +66,7 @@ public static class BuildEldritchMonster
                 bones.Add(new Bone { transform = t, kind = kind, side = side, chain = chain, joint = joint });
             }
             Mesh mesh = copy.GetComponent<SkinnedMeshRenderer>().sharedMesh;
-            MakeTendrilShapes(mesh);
+            PrepareTendrilMesh(mesh);
             EditorUtility.SetDirty(mesh);
             AssetDatabase.SaveAssetIfDirty(mesh);
             foreach (var state in states)
@@ -172,7 +172,7 @@ public static class BuildEldritchMonster
                 }
             }
             Bind(mesh, vertices, rig.transform);
-            MakeTendrilShapes(mesh);
+            PrepareTendrilMesh(mesh);
             AssetDatabase.CreateAsset(mesh, Folder + "MonsterRig.mesh.asset");
             var renderer = rig.AddComponent<SkinnedMeshRenderer>();
             renderer.sharedMesh = mesh;
@@ -304,27 +304,26 @@ public static class BuildEldritchMonster
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), properties[c]), curves[c]);
             }
         }
-        for (int shape = 0; shape < TendrilShapes.Length; shape++)
+        for (int group = 0; group < 2; group++)
         {
             var curve = new AnimationCurve();
             for (int frame = 0; frame <= frames; frame++)
             {
                 float u = frame / (float)frames;
-                float curl = TendrilCurlAmount(Mathf.Repeat(u + (shape >= 2 ? 0.32f : 0f), 1f));
+                float curl = TendrilCurlAmount(Mathf.Repeat(u + (group == 1 ? 0.32f : 0f), 1f));
                 float envelope = 1f;
                 if (state == EldritchMonsterAnimator.Motion.Death)
                     envelope = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.9f));
                 if (state == EldritchMonsterAnimator.Motion.Spawn)
                     envelope = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.75f));
-                float poseWeight = shape % 2 == 0 ? curl : 1f - curl;
-                curve.AddKey(length * u, 100f * envelope * poseWeight);
+                curve.AddKey(length * u, envelope * (1f - 2f * curl));
             }
             for (int key = 0; key < curve.length; key++)
             {
                 AnimationUtility.SetKeyLeftTangentMode(curve, key, AnimationUtility.TangentMode.ClampedAuto);
                 AnimationUtility.SetKeyRightTangentMode(curve, key, AnimationUtility.TangentMode.ClampedAuto);
             }
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(SkinnedMeshRenderer), "blendShape." + TendrilShapes[shape]), curve);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(EldritchMonsterAnimator), group == 0 ? "tendrilPoseA" : "tendrilPoseB"), curve);
         }
         clip.EnsureQuaternionContinuity();
         var settings = AnimationUtility.GetAnimationClipSettings(clip);
@@ -396,89 +395,13 @@ public static class BuildEldritchMonster
         return Mathf.SmoothStep(0f, 1f, (phase - 0.65f) / 0.35f);
     }
 
-    private static void MakeTendrilShapes(Mesh mesh)
+    private static void PrepareTendrilMesh(Mesh mesh)
     {
         for (int shape = 0; shape < mesh.blendShapeCount; shape++)
             if (!TendrilShapes.Contains(mesh.GetBlendShapeName(shape)) && !LegacyTendrilShapes.Contains(mesh.GetBlendShapeName(shape)))
                 throw new InvalidOperationException("Preserve unknown user blend shapes before rebuilding this mesh.");
-        Vector3[] vertices = mesh.vertices;
-        BoneWeight[] weights = mesh.boneWeights;
-        Matrix4x4[] bindposes = mesh.bindposes;
-        var deltas = TendrilShapes.Select(_ => new Vector3[vertices.Length]).ToArray();
-        var roots = new Vector3[bones.Count];
-        var axes = new Vector3[bones.Count];
-        var lengths = new float[bones.Count];
-        for (int b = 0; b < bones.Count; b++)
-        {
-            if (bones[b].kind != "Tendril") continue;
-            int first = bones.FindIndex(bone => bone.kind == "Tendril" && bone.side == bones[b].side && bone.chain == bones[b].chain && bone.joint == 0);
-            int last = bones.FindIndex(bone => bone.kind == "Tendril" && bone.side == bones[b].side && bone.chain == bones[b].chain && bone.joint == 3);
-            roots[b] = bindposes[first].inverse.MultiplyPoint3x4(Vector3.zero);
-            Vector3 end = bindposes[last].inverse.MultiplyPoint3x4(Vector3.zero);
-            axes[b] = (end - roots[b]).normalized;
-            lengths[b] = Vector3.Distance(end, roots[b]);
-        }
-        for (int v = 0; v < vertices.Length; v++)
-        {
-            BoneWeight weight = weights[v];
-            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex0, weight.weight0, roots, axes, lengths);
-            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex1, weight.weight1, roots, axes, lengths);
-            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex2, weight.weight2, roots, axes, lengths);
-            AccumulateTendrilPose(deltas, v, vertices[v], weight.boneIndex3, weight.weight3, roots, axes, lengths);
-        }
         mesh.ClearBlendShapes();
-        Mesh normalMesh = UnityEngine.Object.Instantiate(mesh);
-        try
-        {
-            normalMesh.RecalculateNormals();
-            Vector3[] baseNormals = normalMesh.normals;
-            for (int shape = 0; shape < TendrilShapes.Length; shape++)
-            {
-                var frameVertices = new Vector3[vertices.Length];
-                var deltaVertices = new Vector3[vertices.Length];
-                var deltaNormals = new Vector3[vertices.Length];
-                for (int v = 0; v < vertices.Length; v++)
-                {
-                    deltaVertices[v] = deltas[shape][v];
-                    frameVertices[v] = vertices[v] + deltaVertices[v];
-                }
-                normalMesh.vertices = frameVertices;
-                normalMesh.RecalculateNormals();
-                Vector3[] frameNormals = normalMesh.normals;
-                for (int v = 0; v < vertices.Length; v++)
-                    deltaNormals[v] = frameNormals[v] - baseNormals[v];
-                mesh.AddBlendShapeFrame(TendrilShapes[shape], 100f, deltaVertices, deltaNormals, null);
-            }
-        }
-        finally { UnityEngine.Object.DestroyImmediate(normalMesh); }
     }
-
-    private static void AccumulateTendrilPose(Vector3[][] deltas, int vertex, Vector3 point, int bone, float weight,
-        Vector3[] roots, Vector3[] axes, float[] lengths)
-    {
-        if (weight <= 0f || bones[bone].kind != "Tendril") return;
-        float along = Mathf.Clamp01(Vector3.Dot(point - roots[bone], axes[bone]) / Mathf.Max(0.01f, lengths[bone]));
-        // A continuous circular bend changes the whole silhouette and retracts the end toward its base.
-        // Its displacement and derivative both vanish at the attachment, preserving the anchored root.
-        int group = (bones[bone].chain + (bones[bone].side < 0 ? 0 : 1)) % 2;
-        float variation = 0.85f + bones[bone].chain * 0.05f;
-        float bendSide = bones[bone].chain % 2 == 0 ? 1f : -1f;
-        Vector3 lateral = Vector3.Cross(Vector3.forward, axes[bone]).normalized;
-        Vector3 curlDirection = (lateral * bendSide + Vector3.forward * (bones[bone].side * 0.65f)).normalized;
-        Vector3 reachDirection = (-lateral * bendSide - Vector3.forward * (bones[bone].side * 0.8f)).normalized;
-        deltas[group * 2][vertex] += CurvedOffset(axes[bone], curlDirection, lengths[bone], along, 42f * variation) * weight;
-        deltas[group * 2 + 1][vertex] += (CurvedOffset(axes[bone], reachDirection, lengths[bone], along, 22f * variation)
-            + axes[bone] * (0.1f * lengths[bone] * along * along)) * weight;
-    }
-
-    private static Vector3 CurvedOffset(Vector3 axis, Vector3 bendDirection, float length, float along, float degrees)
-    {
-        float angle = degrees * Mathf.Deg2Rad;
-        float axial = length * (Mathf.Sin(angle * along) / angle - along);
-        float bend = length * (1f - Mathf.Cos(angle * along)) / angle;
-        return axis * axial + bendDirection * bend;
-    }
-
     private static Material MakeMaterial(string stem)
     {
         Texture2D albedo = CopyTexture(stem + ".png", "MonsterAlbedo.png", false);

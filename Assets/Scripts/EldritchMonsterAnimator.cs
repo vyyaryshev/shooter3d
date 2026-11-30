@@ -12,6 +12,8 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     [SerializeField] private bool showcase;
     [SerializeField] private Motion showcaseMotion;
     [SerializeField, Min(0.01f)] private float movementThreshold = 0.05f;
+    [SerializeField, HideInInspector] private float tendrilPoseA;
+    [SerializeField, HideInInspector] private float tendrilPoseB;
 
     private Animator animator;
     private Health health;
@@ -19,6 +21,7 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
     private Motion current;
     private float elapsed;
     private bool initialized;
+    private EldritchTendrilDeformation tendrilDeformation;
 
     public Motion CurrentMotion => current;
 
@@ -33,12 +36,37 @@ public sealed class EldritchMonsterAnimator : MonoBehaviour
             Debug.LogError("Assign the Eldritch Monster animation controller.", this);
             enabled = false;
         }
+        if (!TryGetComponent(out SkinnedMeshRenderer renderer) || renderer.sharedMesh == null || renderer.bones.Length == 0)
+        {
+            Debug.LogError("Eldritch Monster needs a rigged SkinnedMeshRenderer.", this);
+            enabled = false;
+        }
     }
 
     private void Start()
     {
         Play(showcase ? showcaseMotion : spawnOnStart ? Motion.Spawn : Motion.Idle);
     }
+
+    private void LateUpdate() { ApplyTendrilPose(); }
+
+    public void ApplyTendrilPose()
+    {
+        if (tendrilDeformation == null)
+        {
+            if (!TryGetComponent(out SkinnedMeshRenderer renderer) || renderer.sharedMesh == null) return;
+            tendrilDeformation = new EldritchTendrilDeformation(renderer);
+        }
+        tendrilDeformation.Apply(tendrilPoseA, tendrilPoseB);
+    }
+
+    public void ReleaseTendrilMesh()
+    {
+        tendrilDeformation?.Dispose();
+        tendrilDeformation = null;
+    }
+
+    private void OnDestroy() { ReleaseTendrilMesh(); }
 
     private void Update()
     {
