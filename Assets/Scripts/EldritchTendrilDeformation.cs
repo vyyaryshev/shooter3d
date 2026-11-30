@@ -5,10 +5,12 @@ using UnityEngine;
 // Rotating each cross-section as a unit avoids the narrowing of blended vertex offsets.
 internal sealed class EldritchTendrilDeformation : IDisposable
 {
+    private const float MaxShellExpansion = 0.1f;
+    private const float ShellInset = 0.0002f;
     private struct Branch
     {
         public Vector3 root, axis, direction;
-        public float length, variation;
+        public float length, variation, tipCurvatureBudget;
         public int control;
     }
     private struct Influence
@@ -121,6 +123,7 @@ internal sealed class EldritchTendrilDeformation : IDisposable
         depthPadding = new float[vertices.Length]; depthSigns = new float[vertices.Length];
         sideSigns = new float[vertices.Length];
         AddDepthToFlatSections();
+        LimitTipCurvature();
         shellVertices = new Vector3[vertices.Length * 2];
         shellNormals = normals.Length == vertices.Length ? new Vector3[vertices.Length * 2] : Array.Empty<Vector3>();
         shellTangents = tangents.Length == vertices.Length ? new Vector4[vertices.Length * 2] : Array.Empty<Vector4>();
@@ -138,6 +141,31 @@ internal sealed class EldritchTendrilDeformation : IDisposable
     }
 
     private static float SafeScale(float value) => Mathf.Abs(value) < 0.00001f ? 0.00001f : value;
+
+    private void LimitTipCurvature()
+    {
+        var radii = new float[branches.Length];
+        for (int v = 0; v < metricVertices.Length; v++)
+            for (int j = starts[v]; j < starts[v + 1]; j++)
+            {
+                Influence influence = influences[j];
+                if (influence.along < 0.5f) continue;
+                Branch branch = branches[influence.branch];
+                float radius = Mathf.Abs(Vector3.Dot(metricVertices[v] - branch.root, branch.direction));
+                // Include the maximum camera-facing shell expansion on either surface.
+                radii[influence.branch] = Mathf.Max(radii[influence.branch], radius + MaxShellExpansion + ShellInset);
+            }
+        for (int b = 0; b < branches.Length; b++)
+        {
+            Branch branch = branches[b];
+            float inverseRadius = branch.length / Mathf.Max(radii[b], 0.00001f);
+            float baseCurvature = 42f * branch.variation * Mathf.Deg2Rad;
+            // A bent offset surface folds when curvature * radius reaches 1.
+            // Keep a margin, and limit additional longitudinal compression to 15%.
+            branch.tipCurvatureBudget = Mathf.Max(0f, Mathf.Min(0.15f * inverseRadius, 0.75f * inverseRadius - baseCurvature));
+            branches[b] = branch;
+        }
+    }
 
     private void AddInfluence(List<Influence> list, int vertex, int branch, float weight)
     {
@@ -212,7 +240,7 @@ internal sealed class EldritchTendrilDeformation : IDisposable
                 float extraDepth = narrowProjection > 0.0001f ? (majorRadius - currentWidth) / narrowProjection : 0f;
                 shellDirection = depth; shellSign = sign;
                 shellPadding = narrowDepth ? depthPadding[v] : 0f;
-                shellExtra = Mathf.Clamp(extraDepth, 0f, 0.1f);
+                shellExtra = Mathf.Clamp(extraDepth, 0f, MaxShellExpansion);
                 point += depth * (sign * shellExtra);
             }
             vertices[v] = Vector3.Scale(point, inverseScale);
@@ -231,7 +259,7 @@ internal sealed class EldritchTendrilDeformation : IDisposable
             Vector3 backPoint = centerPoint - shellDirection * (shellSign * (shellExtra + 2f * shellPadding));
             Vector3 metricNormalForBack = v < sourceNormals.Length
                 ? rotation * Vector3.Scale(sourceNormals[v], inverseScale).normalized : shellDirection;
-            backPoint -= metricNormalForBack * (0.0002f * (1f - bodyWeights[v]));
+            backPoint -= metricNormalForBack * (ShellInset * (1f - bodyWeights[v]));
             shellVertices[v] = vertices[v]; shellVertices[v + vertices.Length] = Vector3.Scale(backPoint, inverseScale);
             if (shellNormals.Length > 0) { shellNormals[v] = normals[v]; shellNormals[v + vertices.Length] = -normals[v]; }
             if (shellTangents.Length > 0)
@@ -415,7 +443,8 @@ internal sealed class EldritchTendrilDeformation : IDisposable
         {
             // Continue the centre line with stronger distal curvature. Rotate each section
             // with its tangent so the tip bends without scaling its cross-section.
-            float tipCurvature = angle - pose * 45f * branch.variation * Mathf.Deg2Rad / (1f - tipStart);
+            float extraCurvature = Mathf.Min(45f * branch.variation * Mathf.Deg2Rad / (1f - tipStart), branch.tipCurvatureBudget);
+            float tipCurvature = angle - pose * extraCurvature;
             float startHeading = angle * tipStart;
             float distance = along - tipStart;
             heading = startHeading + tipCurvature * distance;
