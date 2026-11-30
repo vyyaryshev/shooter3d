@@ -22,6 +22,71 @@ public static class BuildEldritchMonster
     }
     private static readonly List<Bone> bones = new List<Bone>();
 
+    public static string RebuildAnimations()
+    {
+        var source = UnityEngine.Object.FindObjectsByType<EldritchMonsterAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+            .FirstOrDefault(m => m.gameObject.scene.path == "Assets/Scenes/bossfight 1.unity");
+        if (source == null) throw new InvalidOperationException("Open bossfight 1 with the animated monster first.");
+        var states = (EldritchMonsterAnimator.Motion[])Enum.GetValues(typeof(EldritchMonsterAnimator.Motion));
+        foreach (var state in states)
+            if (AssetDatabase.LoadAssetAtPath<AnimationClip>(Folder + state + ".anim") == null)
+                throw new InvalidOperationException("Missing animation: " + state);
+        string backup = "Temp/EldritchSubtleBackup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+        Directory.CreateDirectory(backup);
+        foreach (var state in states)
+        {
+            File.Copy(Folder + state + ".anim", backup + "/" + state + ".anim");
+            File.Copy(Folder + state + ".anim.meta", backup + "/" + state + ".anim.meta");
+        }
+        var preview = new PreviewRenderUtility();
+        try
+        {
+            var copy = UnityEngine.Object.Instantiate(source.gameObject);
+            copy.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            copy.transform.localScale = Vector3.one;
+            preview.AddSingleGO(copy);
+            copy.GetComponent<Animator>().enabled = false;
+            copy.GetComponent<EldritchMonsterAnimator>().enabled = false;
+            bones.Clear();
+            foreach (Transform t in copy.GetComponent<SkinnedMeshRenderer>().bones)
+            {
+                string name = t.name;
+                int side = name.StartsWith("Left") ? -1 : name.StartsWith("Right") ? 1 : 0;
+                string kind = side == 0 ? name : name.Substring(side < 0 ? 4 : 5);
+                int chain = 0, joint = 0;
+                if (kind.StartsWith("Tendril"))
+                {
+                    string[] indices = kind.Substring(7).Split('_');
+                    chain = int.Parse(indices[0]); joint = int.Parse(indices[1]); kind = "Tendril";
+                }
+                bones.Add(new Bone { transform = t, kind = kind, side = side, chain = chain, joint = joint });
+            }
+            foreach (var state in states)
+            {
+                AnimationClip asset = AssetDatabase.LoadAssetAtPath<AnimationClip>(Folder + state + ".anim");
+                AnimationClip generated = MakeClip(copy, state);
+                AnimationEvent[] events = AnimationUtility.GetAnimationEvents(asset);
+                float oldLength = asset.length;
+                asset.ClearCurves();
+                var bindings = AnimationUtility.GetCurveBindings(generated);
+                AnimationUtility.SetEditorCurves(asset, bindings, bindings.Select(b => AnimationUtility.GetEditorCurve(generated, b)).ToArray());
+                asset.frameRate = generated.frameRate;
+                AnimationUtility.SetAnimationClipSettings(asset, AnimationUtility.GetAnimationClipSettings(generated));
+                foreach (var animationEvent in events)
+                    if (oldLength > 0f) animationEvent.time = animationEvent.time / oldLength * generated.length;
+                AnimationUtility.SetAnimationEvents(asset, events);
+                asset.EnsureQuaternionContinuity();
+                EditorUtility.SetDirty(asset);
+                AssetDatabase.SaveAssetIfDirty(asset);
+                UnityEngine.Object.DestroyImmediate(generated);
+            }
+        }
+        finally { preview.Cleanup(); }
+        foreach (var window in Resources.FindObjectsOfTypeAll<EldritchMonsterPreview>()) window.Close();
+        EldritchMonsterPreview.Open();
+        return "Updated all five existing clips with subtle giant-scale movement; scene and asset GUIDs preserved. Backup: " + backup;
+    }
+
     public static string Build()
     {
         Scene scene = SceneManager.GetActiveScene();
@@ -198,7 +263,8 @@ public static class BuildEldritchMonster
     private static AnimationClip MakeClip(GameObject root, EldritchMonsterAnimator.Motion state)
     {
         float length = EldritchMonsterAnimator.Duration(state);
-        int frames = Mathf.CeilToInt(length * 24f);
+        // Slow, sub-degree motion needs few samples; smooth tangents interpolate the frames.
+        int frames = Mathf.CeilToInt(length * 8f);
         var clip = new AnimationClip { name = state.ToString(), frameRate = 24f };
         foreach (Bone bone in bones)
         {
@@ -219,6 +285,9 @@ public static class BuildEldritchMonster
             int channels = bone.kind == "Motion" ? 10 : 4;
             for (int c = 0; c < channels; c++)
             {
+                float firstValue = curves[c].keys[0].value;
+                if (curves[c].keys.All(key => Mathf.Abs(key.value - firstValue) < 0.0000001f))
+                    curves[c] = AnimationCurve.Linear(0f, firstValue, length, firstValue);
                 for (int k = 0; k < curves[c].length; k++)
                 {
                     AnimationUtility.SetKeyLeftTangentMode(curves[c], k, AnimationUtility.TangentMode.ClampedAuto);
@@ -239,48 +308,57 @@ public static class BuildEldritchMonster
         float phase = u * Mathf.PI * 2f;
         float sway = Mathf.Sin(phase + b.chain * 0.7f - b.joint * 0.55f + (b.side < 0 ? Mathf.PI : 0f));
         euler = Vector3.zero; offset = Vector3.zero; scale = Vector3.one;
+        // The scene monster is almost 38 metres tall. Small joint angles already move its tips visibly.
+        float jointWeight = 0.65f + b.joint * 0.12f;
+        if (b.kind == "Spine" || b.kind == "Chest") euler.x = Mathf.Sin(phase) * 0.045f;
+        if (b.kind == "Head") euler = new Vector3(0.06f * Mathf.Sin(phase), 0.08f * Mathf.Sin(phase), 0);
+        if (b.kind == "Tendril") euler = new Vector3(sway * 0.065f, Mathf.Sin(phase + b.chain - b.joint * 0.6f) * 0.045f, sway * 0.12f) * jointWeight;
+        float step = Mathf.Sin(phase + (b.side < 0 ? Mathf.PI : 0f));
+        if (b.kind == "Thigh") euler.x = step * 0.025f;
+        if (b.kind == "Shin") euler.x = step * 0.035f;
+        if (b.kind == "Foot") euler.x = -step * 0.015f;
         if (state == EldritchMonsterAnimator.Motion.Idle || state == EldritchMonsterAnimator.Motion.Walk)
         {
-            bool walk = state == EldritchMonsterAnimator.Motion.Walk;
-            if (b.kind == "Motion") offset.y = walk ? 0.035f * (1f - Mathf.Cos(phase * 2f)) : 0.018f * Mathf.Sin(phase);
-            if (b.kind == "Spine" || b.kind == "Chest") euler = new Vector3(Mathf.Sin(phase) * 1.5f, walk ? 4f * Mathf.Sin(phase) : 0f, 0f);
-            if (b.kind == "Head") euler = new Vector3(2f * Mathf.Sin(phase), 4f * Mathf.Sin(phase), 0f);
-            if (b.kind == "Tendril") euler = new Vector3(sway * (walk ? 7f : 4f), sway * 5f, sway * (walk ? 10f : 6f));
-            float step = Mathf.Sin(phase + (b.side < 0 ? Mathf.PI : 0f));
-            if (walk && b.kind == "Thigh") euler.x = step * 24f;
-            if (walk && b.kind == "Shin") euler.x = Mathf.Max(0f, -step) * 38f;
-            if (walk && b.kind == "Foot") euler.x = -step * 12f;
+            // Walking keeps exactly the idle tendril wave; only the legs add a restrained shuffle.
+            if (state == EldritchMonsterAnimator.Motion.Walk)
+            {
+                if (b.kind == "Thigh") euler.x += step * 0.5f;
+                if (b.kind == "Shin") euler.x += Mathf.Max(0f, -step) * 0.65f;
+                if (b.kind == "Foot") euler.x -= step * 0.22f;
+            }
         }
         else if (state == EldritchMonsterAnimator.Motion.Attack)
         {
             float wind = Mathf.SmoothStep(0f, 1f, u / 0.25f) * (1f - Mathf.SmoothStep(0f, 1f, (u - 0.27f) / 0.17f));
             float hit = Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - 0.3f) / 0.6f));
-            if (b.kind == "Motion") offset = new Vector3(0, -0.04f * wind, 0.24f * hit - 0.06f * wind);
-            if (b.kind == "Spine" || b.kind == "Chest") euler.x = -9f * wind + 16f * hit;
-            if (b.kind == "Head") euler.x = 8f * wind - 10f * hit;
-            if (b.kind == "Tendril") euler = new Vector3(-8f * wind + 9f * hit, b.side * (10f * wind - 28f * hit), b.side * (14f * wind - 10f * hit));
-            if (b.kind == "Shin") euler.x = 10f * wind;
+            if (b.kind == "Spine" || b.kind == "Chest") euler.x += -0.08f * wind + 0.18f * hit;
+            if (b.kind == "Head") euler.x += 0.08f * wind - 0.12f * hit;
+            if (b.kind == "Tendril") euler += new Vector3(-0.04f * wind + 0.08f * hit, b.side * (0.06f * wind - 0.16f * hit), b.side * (0.08f * wind - 0.09f * hit)) * jointWeight;
+            if (b.kind == "Shin") euler.x += 0.1f * wind;
         }
         else if (state == EldritchMonsterAnimator.Motion.Death)
         {
-            float fall = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.85f));
-            if (b.kind == "Motion") { euler = new Vector3(84f * fall, 0, -9f * fall); offset.y = 0.12f * fall; }
-            if (b.kind == "Head") euler.x = 22f * fall;
-            if (b.kind == "Tendril") euler = new Vector3(12f * fall, b.side * -12f * fall, b.side * 13f * fall);
-            if (b.kind == "Shin") euler.x = 30f * fall;
+            float settle = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.9f));
+            euler *= 1f - settle;
+            if (b.kind == "Spine" || b.kind == "Chest") euler.x += 0.3f * settle;
+            if (b.kind == "Head") euler.x += 0.45f * settle;
+            if (b.kind == "Tendril") euler += new Vector3(0.08f, -b.side * 0.06f, b.side * 0.12f) * jointWeight * settle;
+            if (b.kind == "Thigh") euler.x -= 0.2f * settle;
+            if (b.kind == "Shin") euler.x += 0.55f * settle;
+            if (b.kind == "Foot") euler.x -= 0.15f * settle;
         }
         else
         {
             float emerge = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.75f));
-            if (b.kind == "Motion") { offset.y = -0.5f * (1f - emerge); scale = Vector3.one * Mathf.Lerp(0.025f, 1f, emerge); }
-            if (b.kind == "Spine" || b.kind == "Chest") euler.x = 18f * (1f - emerge);
-            if (b.kind == "Head") euler.x = -25f * (1f - emerge);
+            euler *= emerge;
+            if (b.kind == "Spine" || b.kind == "Chest") euler.x += 0.12f * (1f - emerge);
+            if (b.kind == "Head") euler.x -= 0.18f * (1f - emerge);
             if (b.kind == "Tendril")
             {
                 float unfold = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - b.chain * 0.025f) / 0.85f));
-                euler = new Vector3(10f * (1f - unfold), b.side * 20f * (1f - unfold), b.side * 45f * (1f - unfold));
+                euler += new Vector3(0.09f, b.side * 0.12f, b.side * 0.25f) * jointWeight * (1f - unfold);
             }
-            if (b.kind == "Shin") euler.x = 25f * (1f - emerge);
+            if (b.kind == "Shin") euler.x += 0.25f * (1f - emerge);
         }
     }
 
