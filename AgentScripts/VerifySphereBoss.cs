@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.SceneManagement;
+
+public static class VerifySphereBoss
+{
+    public static string Live()
+    {
+        return "playing="+EditorApplication.isPlaying+" frame="+Time.frameCount+"\n"+string.Join("\n",
+            UnityEngine.Object.FindObjectsByType<SphereBossPatrol>(FindObjectsSortMode.None).Select(b=>
+            {
+                var agent=b.GetComponent<NavMeshAgent>();var tentacles=b.GetComponentInChildren<SurfaceClingingTentacles>();
+                int count=new SerializedObject(tentacles).FindProperty("tentacleCount").intValue;
+                return b.name+" mode="+new SerializedObject(b).FindProperty("movementMode").enumValueIndex+" point="+b.CurrentPoint+" blocked="+b.RouteBlocked+" position="+b.transform.position
+                    +" onMesh="+agent.isOnNavMesh+" velocity="+(agent.isOnNavMesh?agent.velocity:Vector3.zero)
+                    +" tendrils="+count+" grips="+tentacles.AttachedCount+" readable="+tentacles.GetComponent<MeshFilter>().sharedMesh.isReadable;
+            }));
+    }
+
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void Call(object instance, string method, params object[] values) => instance.GetType().GetMethod(method, Private).Invoke(instance, values);
+    private static object Field(object instance, string name) => instance.GetType().GetField(name, Private).GetValue(instance);
+    private static object ArmField(object arm, string name) => arm.GetType().GetField(name).GetValue(arm);
+    private static void Require(bool valid, string message) { if (!valid) throw new Exception(message); }
+
+    public static string Run()
+    {
+        Require(!EditorApplication.isPlaying, "Run isolated verification after stopping Play Mode.");
+        Scene original = SceneManager.GetActiveScene(); bool wasDirty = original.isDirty;
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/SphereBoss/Surface Sphere Boss.prefab");
+        Require(prefab != null, "Missing sphere boss prefab.");
+        Require(!prefab.GetComponentsInChildren<Transform>(true).Any(t => t.name.IndexOf("pupil",StringComparison.OrdinalIgnoreCase)>=0
+            || t.name.IndexOf("iris",StringComparison.OrdinalIgnoreCase)>=0 || t.name.IndexOf("maw",StringComparison.OrdinalIgnoreCase)>=0
+            || t.name.IndexOf("fang",StringComparison.OrdinalIgnoreCase)>=0), "Boss still has pupils, irises or a mouth.");
+        var eyes = prefab.GetComponentsInChildren<MeshFilter>(true).Where(m=>m.name.EndsWith("burning eye")).ToArray();
+        Require(eyes.Length==2 && eyes.All(e=>e.sharedMesh.vertexCount==8), "Expected two angular six-corner eyes.");
+        Require(eyes.All(e=>e.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent>1), "Eyes do not emit light.");
+
+        var live = UnityEngine.Object.FindObjectsByType<SphereBossPatrol>(FindObjectsSortMode.None).First(b=>b.gameObject.scene==original);
+        var route = new SerializedObject(live).FindProperty("patrolPoints");
+        var query = new NavMeshQueryFilter { agentTypeID=0,areaMask=NavMesh.AllAreas };
+        int routes=route.arraySize;
+        bool spatial=new SerializedObject(live).FindProperty("movementMode").enumValueIndex==0;
+        for(int i=0;i<routes;i++)
+        {
+            var a=(Transform)route.GetArrayElementAtIndex(i).objectReferenceValue;
+            var b=(Transform)route.GetArrayElementAtIndex((i+1)%routes).objectReferenceValue;
+            var path=new NavMeshPath();
+            if(spatial){Require(a!=null&&b!=null,"Missing spatial waypoint "+i);continue;}
+            Require(a!=null && b!=null && NavMesh.SamplePosition(a.position,out NavMeshHit from,3f,query)
+                && NavMesh.SamplePosition(b.position,out NavMeshHit to,3f,query) && NavMesh.CalculatePath(from.position,to.position,query,path)
+                && path.status==NavMeshPathStatus.PathComplete,"Unreachable scene route leg "+i);
+        }
+
+        Scene fixture = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Additive);
+        NavMeshData data=null; NavMeshDataInstance handle=default;
+        int attached=0,walls=0,ceilings=0,floors=0; float detour=0f;
+        try
+        {
+            Vector3 origin=new Vector3(600,600,600);
+            Box("Test floor",origin+Vector3.down*.25f,new Vector3(14,.5f,14));
+            var wall=Box("Test wall",origin+new Vector3(3,2,0),new Vector3(.4f,4,6));
+            Physics.SyncTransforms();
+            var bounds=new Bounds(origin+Vector3.up*2,new Vector3(16,8,16));
+            var sources=new List<NavMeshBuildSource>();NavMeshBuilder.CollectSources(bounds,~0,NavMeshCollectGeometry.PhysicsColliders,0,new List<NavMeshBuildMarkup>(),sources);
+            var settings=NavMesh.GetSettingsByID(0);settings.agentRadius=1.05f;settings.agentHeight=2.9f;
+            settings.overrideVoxelSize=true;settings.voxelSize=.2f;
+            data=NavMeshBuilder.BuildNavMeshData(settings,sources,bounds,Vector3.zero,Quaternion.identity);handle=NavMesh.AddNavMeshData(data);
+            Require(NavMesh.SamplePosition(origin,out NavMeshHit start,2f,query),"No test start.");
+            Require(NavMesh.SamplePosition(origin+Vector3.right*5,out NavMeshHit end,2f,query),"No test end.");
+            var aroundWall=new NavMeshPath();Require(NavMesh.CalculatePath(start.position,end.position,query,aroundWall)
+                && aroundWall.status==NavMeshPathStatus.PathComplete && aroundWall.corners.Length>=3,"No route around wall.");
+            for(int i=1;i<aroundWall.corners.Length;i++)detour+=Vector3.Distance(aroundWall.corners[i-1],aroundWall.corners[i]);
+            Require(detour>Vector3.Distance(start.position,end.position)+2f,"Wall avoidance uses a straight line.");
+
+            var boss=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);boss.transform.position=start.position;
+            var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
+            var first=new GameObject("First test point").transform;first.position=end.position;
+            var second=new GameObject("Second test point").transform;second.position=start.position;
+            patrol.SetRoute(new[]{first,second});
+            var agent=boss.GetComponent<NavMeshAgent>();
+            var rigidbody=boss.GetComponent<Rigidbody>();rigidbody.position=end.position;boss.transform.position=end.position;
+            Call(patrol,"TickSpatial",.6f);
+            Require(patrol.CurrentPoint==1,"Patrol did not advance to the next waypoint.");
+            patrol.SetRoute(new Transform[0]);agent.enabled=false;
+            rigidbody.position=start.position;boss.transform.position=start.position;Physics.SyncTransforms();
+            Vector3 upward=(Vector3)patrol.GetType().GetMethod("PlanSpatialStep",Private).Invoke(patrol,new object[]{start.position+new Vector3(0,3,2),.1f});
+            Require(upward.y>0f&&upward.z>0f&&upward.magnitude<.18f,"Spatial waypoints do not move in 3D.");
+            Vector3 blockedStep=(Vector3)patrol.GetType().GetMethod("PlanSpatialStep",Private).Invoke(patrol,new object[]{end.position,10f});
+            Require(blockedStep.x>0f&&blockedStep.x<2f,"Spatial movement passes through a wall.");
+            Vector3 sliding=(Vector3)patrol.GetType().GetMethod("PlanSpatialStep",Private).Invoke(patrol,new object[]{start.position+new Vector3(5,0,4),10f});
+            Require(sliding.x<2f&&sliding.z>2f,"Spatial movement does not slide along a wall.");
+            Box("Test ceiling",origin+new Vector3(0,4.1f,0),new Vector3(14,.4f,14));
+            Physics.SyncTransforms();
+            var tentacles=boss.GetComponentInChildren<SurfaceClingingTentacles>();
+            for(int frame=0;frame<70;frame++)Call(tentacles,"Step",.04f);
+            var arms=(Array)Field(tentacles,"arms");Require(arms.Length==30,"Expected 30 tendrils.");
+            object held=null,wallArm=null;
+            foreach(object arm in arms)
+            {
+                if(ArmField(arm,"phase").ToString()!="Holding")continue;
+                attached++;Vector3 normal=(Vector3)ArmField(arm,"normal");
+                if(normal.y>.5f)floors++;else if(normal.y<-.5f)ceilings++;else {walls++;wallArm=arm;}
+                held=arm;
+            }
+            Require(floors>0 && walls>0 && ceilings>0,"Missing surface grips: floor="+floors+", wall="+walls+", ceiling="+ceilings);
+            Vector3 before=(Vector3)ArmField(held,"tip");boss.transform.position+=new Vector3(.12f,0,.1f);Physics.SyncTransforms();Call(tentacles,"Step",0f);
+            Require(Vector3.Distance(before,(Vector3)ArmField(held,"tip"))<.002f,"Grip slides with the body.");
+            var surface=(Collider)ArmField(wallArm,"surface");Vector3 previous=(Vector3)ArmField(wallArm,"tip");
+            surface.transform.position+=Vector3.right*.2f;Physics.SyncTransforms();Call(tentacles,"Step",.01f);
+            Require(Vector3.Distance((Vector3)ArmField(wallArm,"tip")-previous,Vector3.right*.2f)<.003f,"Grip does not follow its surface.");
+            var mesh=tentacles.GetComponent<MeshFilter>().sharedMesh;
+            Require(mesh.vertices.All(v=>float.IsFinite(v.x)&&float.IsFinite(v.y)&&float.IsFinite(v.z)),"Invalid tendril coordinates.");
+            CheckRing(mesh);
+            boss.GetComponent<Health>().Change(-10000);
+            for(int i=0;i<60;i++)Call(tentacles,"Step",.04f);
+            Require(patrol.IsDead && !agent.enabled && tentacles.AttachedCount==0,"Death did not stop movement and release grips.");
+        }
+        finally
+        {
+            if(handle.valid)NavMesh.RemoveNavMeshData(handle);
+            SceneManager.SetActiveScene(original);EditorSceneManager.CloseScene(fixture,true);
+            if(data!=null)UnityEngine.Object.DestroyImmediate(data);
+        }
+        Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+            +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, circular sections and death pass. No Play Mode.";
+    }
+
+    private static GameObject Box(string name,Vector3 point,Vector3 scale)
+    {
+        var box=GameObject.CreatePrimitive(PrimitiveType.Cube);box.name=name;box.transform.position=point;box.transform.localScale=scale;return box;
+    }
+
+    private static void CheckRing(Mesh mesh)
+    {
+        const int sides=8,segments=24,stride=25*9;
+        Vector3[] vertices=mesh.vertices;
+        for(int tube=0;tube<30;tube++)
+        {
+            int first=tube*stride+segments/2*(sides+1);Vector3 center=Vector3.zero;
+            for(int side=0;side<sides;side++)center+=vertices[first+side]/sides;
+            float radius=Vector3.Distance(center,vertices[first]);
+            if(radius<.01f)continue;
+            for(int side=1;side<sides;side++)Require(Mathf.Abs(Vector3.Distance(center,vertices[first+side])-radius)<.001f,"A ring became thin.");
+        }
+    }
+}
