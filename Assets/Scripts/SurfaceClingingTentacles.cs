@@ -7,10 +7,18 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     private enum Phase { Seeking, Extending, Holding, Retracting }
     private sealed class Arm
     {
-        public Vector3 direction, localPoint, localNormal, lastPoint, normal, tip;
+        public Vector3 direction, localPoint, localNormal, lastPoint, normal, tip, tipVelocity, returnRoot;
+        public Vector3[] worldPath, returnPath;
         public Collider surface;
         public Phase phase;
-        public float wait, hold, occlusionTimer;
+        public float wait, hold, occlusionTimer, returnTime, returnDuration, returnProgress;
+    }
+
+    private struct RootPose
+    {
+        public float time;
+        public Vector3 position, scale;
+        public Quaternion rotation;
     }
 
     [SerializeField] private Transform emissionRoot;
@@ -21,6 +29,8 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     [SerializeField, Min(0.1f)] private float rootRadius = 0.9f;
     [SerializeField, Min(0.5f)] private float reach = 8f;
     [SerializeField, Min(0.2f)] private float idleLength = 1.25f;
+    [SerializeField, Range(1f, 2f)] private float lengthMultiplier = 1.35f;
+    [SerializeField, Range(0f, 1.5f)] private float trailMemory = 0.85f;
     [SerializeField, Min(0.01f)] private float thickness = 0.095f;
     [SerializeField, Min(0.01f)] private float tipThickness = 0.025f;
     [SerializeField, Min(0.1f)] private float extendSpeed = 7f;
@@ -37,6 +47,9 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     private bool retracting;
     private float elapsed;
     private Transform owner;
+    private readonly RootPose[] history = new RootPose[64];
+    private int historyHead, historyCount;
+    private float Reach => reach * lengthMultiplier;
     public int AttachedCount { get; private set; }
 
     private void Awake() { Initialize(); }
@@ -56,23 +69,29 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
             float angle = i * 2.39996323f, ring = Mathf.Sqrt(1f - y * y);
             var direction = new Vector3(Mathf.Cos(angle) * ring, y, Mathf.Sin(angle) * ring);
             if (direction.z > 0.3f) direction.z = -direction.z * 0.5f;
-            arms[i] = new Arm { direction = direction.normalized, wait = i * 0.065f, phase = Phase.Seeking };
+            arms[i] = new Arm { direction = direction.normalized, wait = i * 0.065f, phase = Phase.Seeking,
+                worldPath = new Vector3[segments + 1], returnPath = new Vector3[segments + 1] };
             arms[i].tip = Root(arms[i]);
+            for (int ringIndex = 0; ringIndex <= segments; ringIndex++) arms[i].worldPath[ringIndex] = arms[i].tip;
         }
+        historyCount = 0; RecordPose();
     }
 
     private void LateUpdate() { Step(Time.deltaTime); }
     private void Step(float deltaTime)
     {
         Initialize(); elapsed += deltaTime; AttachedCount = 0;
+        RecordPose();
         for (int i = 0; i < arms.Length; i++)
         {
             Arm arm = arms[i]; Vector3 root = Root(arm);
+            bool finishedReturn = false;
             Vector3 outward = emissionRoot.TransformDirection(arm.direction);
             float scale = emissionRoot.lossyScale.x;
-            Vector3 freeTip = root + outward * idleLength * Mathf.Abs(scale)
+            Vector3 freeTip = root + outward * idleLength * lengthMultiplier * Mathf.Abs(scale)
                 + new Vector3(Mathf.Sin(elapsed * 1.1f + i), Mathf.Cos(elapsed * 0.9f + i * 1.7f), Mathf.Sin(elapsed * 0.7f + i * 2.3f)) * (0.14f*Mathf.Abs(scale));
-            if (arm.phase == Phase.Seeking && Vector3.Distance(root, arm.tip) > reach * 2f) arm.tip = root;
+            if (arm.phase == Phase.Seeking && Vector3.Distance(root, arm.tip) > Mathf.Max(Reach * 2f, idleLength * lengthMultiplier * Mathf.Abs(scale) * 2f))
+            { arm.tip = root; arm.tipVelocity = Vector3.zero; }
             arm.wait -= deltaTime;
             if (arm.phase == Phase.Seeking && !retracting && arm.wait <= 0f)
             {
@@ -82,7 +101,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
             if (arm.phase == Phase.Extending || arm.phase == Phase.Holding)
             {
                 if (arm.surface == null || !arm.surface.enabled || !arm.surface.gameObject.activeInHierarchy)
-                    arm.phase = Phase.Retracting;
+                    BeginReturn(arm, root);
                 else
                 {
                     arm.normal = arm.surface.transform.TransformDirection(arm.localNormal).normalized;
@@ -96,32 +115,34 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
                         blocked = RaySurface(root, arm.lastPoint - root, distance + 0.04f, out RaycastHit first)
                             && first.distance < distance - 0.08f;
                     }
-                    if (distance > reach || blocked || retracting) arm.phase = Phase.Retracting;
+                    if (distance > Reach || blocked || retracting) BeginReturn(arm, root);
                     else if (arm.phase == Phase.Extending)
                     {
-                        arm.tip = Vector3.MoveTowards(arm.tip, arm.lastPoint, extendSpeed * deltaTime);
+                        if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, arm.lastPoint, ref arm.tipVelocity, 0.13f, extendSpeed, deltaTime);
                         if (Vector3.Distance(arm.tip, arm.lastPoint) < 0.025f)
                         {
-                            arm.phase = Phase.Holding; arm.tip = arm.lastPoint;
+                            arm.phase = Phase.Holding; arm.tip = arm.lastPoint; arm.tipVelocity = Vector3.zero;
                             arm.hold = 1.8f + Mathf.Repeat(i * 0.618034f, 1f) * 2.5f;
                         }
                     }
                     else
                     {
                         arm.tip = arm.lastPoint; AttachedCount++; arm.hold -= deltaTime;
-                        if (arm.hold <= 0f) arm.phase = Phase.Retracting;
+                        if (arm.hold <= 0f) BeginReturn(arm, root);
                     }
                 }
             }
             if (arm.phase == Phase.Retracting)
             {
-                Vector3 home = retracting ? root : freeTip;
-                arm.tip = Vector3.MoveTowards(arm.tip, home, retractSpeed * deltaTime);
-                if (Vector3.Distance(arm.tip, home) < 0.025f) { arm.phase = Phase.Seeking; arm.surface = null; arm.wait = 0.12f + i * 0.011f; }
+                arm.returnTime += deltaTime;
+                arm.returnProgress = 1f - Mathf.SmoothStep(0f, 1f, arm.returnTime / arm.returnDuration);
+                arm.tip = ReturnPoint(arm, root, arm.returnProgress);
+                if (arm.returnProgress <= 0f)
+                { arm.phase = Phase.Seeking; arm.surface = null; arm.wait = 0.3f + i * 0.011f; arm.tipVelocity = Vector3.zero; finishedReturn = true; }
             }
-            if (arm.phase == Phase.Seeking)
+            if (arm.phase == Phase.Seeking && !finishedReturn)
             {
-                arm.tip = Vector3.MoveTowards(arm.tip, retracting ? root : freeTip, extendSpeed * deltaTime);
+                if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, retracting ? root : freeTip, ref arm.tipVelocity, 0.2f, extendSpeed, deltaTime);
                 arm.normal = outward;
             }
             RenderArm(i, root, arm);
@@ -130,6 +151,54 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     }
 
     private Vector3 Root(Arm arm) => emissionRoot.TransformPoint(arm.direction * rootRadius);
+
+    private void RecordPose()
+    {
+        var pose = new RootPose { time = elapsed, position = emissionRoot.position,
+            rotation = emissionRoot.rotation, scale = emissionRoot.lossyScale };
+        if (historyCount > 0 && elapsed - history[historyHead].time < 0.025f) return;
+        historyHead = (historyHead + 1) % history.Length;
+        history[historyHead] = pose; historyCount = Mathf.Min(historyCount + 1, history.Length);
+    }
+
+    private Vector3 PastRoot(Arm arm, float delay)
+    {
+        float time = elapsed - delay;
+        RootPose newer = new RootPose { time = elapsed, position = emissionRoot.position,
+            rotation = emissionRoot.rotation, scale = emissionRoot.lossyScale };
+        for (int i = 0; i < historyCount; i++)
+        {
+            RootPose older = history[(historyHead - i + history.Length) % history.Length];
+            if (older.time <= time)
+            {
+                float t = Mathf.InverseLerp(older.time, newer.time, time);
+                return Vector3.Lerp(older.position, newer.position, t) + Quaternion.Slerp(older.rotation, newer.rotation, t)
+                    * Vector3.Scale(arm.direction * rootRadius, Vector3.Lerp(older.scale, newer.scale, t));
+            }
+            newer = older;
+        }
+        return newer.position + newer.rotation * Vector3.Scale(arm.direction * rootRadius, newer.scale);
+    }
+
+    private void BeginReturn(Arm arm, Vector3 root)
+    {
+        if (arm.phase == Phase.Retracting) return;
+        arm.phase = Phase.Retracting; arm.returnRoot = root; arm.returnTime = 0f; arm.returnProgress = 1f;
+        System.Array.Copy(arm.worldPath, arm.returnPath, arm.worldPath.Length);
+        arm.returnPath[0] = root;
+        // Include the latest moving-surface position without jumping the end of the curve.
+        arm.returnPath[segments] = arm.tip;
+        float length = 0f;
+        for (int i = 1; i <= segments; i++) length += Vector3.Distance(arm.returnPath[i - 1], arm.returnPath[i]);
+        arm.returnDuration = Mathf.Max(0.3f, length * 1.5f / retractSpeed);
+    }
+
+    private Vector3 ReturnPoint(Arm arm, Vector3 root, float t)
+    {
+        float ring = Mathf.Clamp01(t) * segments; int first = Mathf.Min(segments - 1, Mathf.FloorToInt(ring));
+        return Vector3.Lerp(arm.returnPath[first], arm.returnPath[first + 1], ring - first)
+            + (root - arm.returnRoot) * (1f - t);
+    }
 
     private bool FindSurface(int index, Vector3 root, Arm arm)
     {
@@ -141,7 +210,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
             Vector3 direction = kind == 0 ? Vector3.down + side * (0.2f + attempt * 0.25f)
                 : kind == 2 ? Vector3.up + side * attempt * 0.25f
                 : Quaternion.AngleAxis(attempt * 90f, Vector3.up) * side + Vector3.up * 0.45f;
-            if (!RaySurface(root, direction, reach, out RaycastHit hit) || hit.distance < 0.25f) continue;
+            if (!RaySurface(root, direction, Reach, out RaycastHit hit) || hit.distance < 0.25f) continue;
             if (kind == 0 && hit.normal.y < 0.5f || kind == 2 && hit.normal.y > -0.5f || kind == 1 && Mathf.Abs(hit.normal.y) > 0.5f) continue;
             arm.surface = hit.collider;
             arm.localPoint = hit.collider.transform.InverseTransformPoint(hit.point);
@@ -182,8 +251,12 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
             float t = ring / (float)segments, s = 1f - t;
             Vector3 point = s * s * s * root + 3f * s * s * t * control1 + 3f * s * t * t * control2 + t * t * t * arm.tip;
             float envelope = Mathf.Sin(Mathf.PI * t) * Mathf.Clamp01(actualDistance / 0.3f);
+            // Endpoints stay fixed; the middle remembers the body's recent positions and turns.
+            point += Vector3.ClampMagnitude(PastRoot(arm, trailMemory * t) - root, Reach * 0.35f) * envelope * 0.75f;
             point += envelope * 0.045f * (sideways * Mathf.Sin(elapsed * (0.9f + index * 0.037f) + index * 2.4f)
                 + arm.normal * Mathf.Sin(elapsed * 1.17f + index * 1.3f));
+            if (arm.phase == Phase.Retracting) point = ReturnPoint(arm, root, t * arm.returnProgress);
+            arm.worldPath[ring] = point;
             centers[ring] = transform.InverseTransformPoint(point);
         }
         tubes.SetTube(index, centers, thickness, tipThickness, Mathf.Clamp01(actualDistance / 0.25f));
@@ -204,7 +277,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     {
         retracting = true;
         if (arms == null) return;
-        foreach (Arm arm in arms) arm.phase = Phase.Retracting;
+        foreach (Arm arm in arms) BeginReturn(arm, Root(arm));
     }
 
     // Bake a visible rest pose for the prefab/scene, without running the game.
@@ -213,7 +286,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
         Initialize();
         for (int i = 0; i < arms.Length; i++)
         {
-            arms[i].tip = Root(arms[i]) + emissionRoot.TransformDirection(arms[i].direction) * idleLength;
+            arms[i].tip = Root(arms[i]) + emissionRoot.TransformDirection(arms[i].direction) * idleLength * lengthMultiplier * Mathf.Abs(emissionRoot.lossyScale.x);
             if (attachToNearbySurfaces && FindSurface(i, Root(arms[i]), arms[i])) { arms[i].phase = Phase.Holding; arms[i].tip = arms[i].lastPoint; arms[i].hold = 10f; }
             else arms[i].wait = float.PositiveInfinity;
         }

@@ -118,7 +118,11 @@ public static class VerifySphereBoss
             var mesh=tentacles.GetComponent<MeshFilter>().sharedMesh;
             Require(mesh.vertices.All(v=>float.IsFinite(v.x)&&float.IsFinite(v.y)&&float.IsFinite(v.z)),"Invalid tendril coordinates.");
             CheckRing(mesh);
-            boss.GetComponent<Health>().Change(-10000);
+            CheckTrailAndReturn(boss,tentacles,held);
+            CheckRearMotion(boss);
+            CheckTerrain(boss,tentacles,origin+new Vector3(40,0,40));
+            // SendMessage is a runtime API and asserts on non-ExecuteAlways behaviours in Edit Mode.
+            patrol.HealthChanged(new HealthChangedMessage(0,1000,1000,1000));
             for(int i=0;i<60;i++)Call(tentacles,"Step",.04f);
             Require(patrol.IsDead && !agent.enabled && tentacles.AttachedCount==0,"Death did not stop movement and release grips.");
         }
@@ -130,7 +134,98 @@ public static class VerifySphereBoss
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
         return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
-            +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, circular sections and death pass. No Play Mode.";
+            +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths, uneven TerrainCollider, circular sections and death pass. No Play Mode.";
+    }
+
+    private static void CheckTrailAndReturn(GameObject boss,SurfaceClingingTentacles tentacles,object arm)
+    {
+        arm.GetType().GetField("hold").SetValue(arm,100f);
+        Vector3 anchor=(Vector3)ArmField(arm,"tip");
+        for(int frame=0;frame<20;frame++)
+        {
+            boss.transform.position+=(frame<10?Vector3.right:Vector3.forward)*.04f;
+            Physics.SyncTransforms();Call(tentacles,"Step",.04f);
+        }
+        Require(ArmField(arm,"phase").ToString()=="Holding","Trajectory test lost its anchor.");
+        Require(Vector3.Distance(anchor,(Vector3)ArmField(arm,"tip"))<.002f,"Trail pulls the attached tip away from its anchor.");
+        Vector3 middle=((Vector3[])ArmField(arm,"worldPath"))[12];
+        float memory=(float)Field(tentacles,"trailMemory");
+        tentacles.GetType().GetField("trailMemory",Private).SetValue(tentacles,0f);Call(tentacles,"Step",0f);
+        Require(Vector3.Distance(middle,((Vector3[])ArmField(arm,"worldPath"))[12])>.025f,"No visible bend from the boss trajectory.");
+        tentacles.GetType().GetField("trailMemory",Private).SetValue(tentacles,memory);Call(tentacles,"Step",0f);
+        Vector3 root=((Vector3[])ArmField(arm,"worldPath"))[0];
+        Call(tentacles,"BeginReturn",arm,root);
+        Vector3[] path=(Vector3[])((Vector3[])ArmField(arm,"returnPath")).Clone();
+        Call(tentacles,"Step",.04f);
+        float progress=(float)ArmField(arm,"returnProgress"),ring=progress*24;
+        int first=Mathf.Min(23,Mathf.FloorToInt(ring));
+        Vector3 expected=Vector3.Lerp(path[first],path[first+1],ring-first);
+        Require(Vector3.Distance(expected,(Vector3)ArmField(arm,"tip"))<.002f,"Return cuts across the saved tentacle curve.");
+        Require(Vector3.Distance(anchor,(Vector3)ArmField(arm,"tip"))<.2f,"Return starts with an abrupt jump.");
+        for(int frame=0;frame<300 && ArmField(arm,"phase").ToString()=="Retracting";frame++)Call(tentacles,"Step",.04f);
+        Require(ArmField(arm,"phase").ToString()=="Seeking" && Vector3.Distance(root,(Vector3)ArmField(arm,"tip"))<.003f,"Return did not reach the body.");
+    }
+
+    private static void CheckRearMotion(GameObject boss)
+    {
+        var motion=boss.GetComponent<SphereBossMotion>();Call(motion,"Awake");
+        var filter=(MeshFilter)Field(motion,"growthFilter");
+        Require(filter!=null && Field(motion,"growthMesh")!=null,"Rear mesh was not initialized.");
+        Vector3[] before=filter.sharedMesh.vertices;
+        for(int frame=0;frame<40;frame++)
+        {
+            motion.GetType().GetField("elapsed",Private).SetValue(motion,frame*.04f);
+            Call(motion,"StepGrowths",.04f);
+        }
+        Vector3[] after=filter.sharedMesh.vertices;
+        for(int tube=0;tube<9;tube++)
+        {
+            int first=tube*21*11,tip=first+20*11;
+            Require(Vector3.Distance(before[tip],after[tip])>.025f,"A rear tip remains frozen.");
+            Require(Vector3.Distance(before[first],after[first])<.01f,"A rear root detached from the body.");
+            Vector3 center=Vector3.zero;
+            for(int side=0;side<10;side++)center+=after[first+10*11+side]/10;
+            float radius=Vector3.Distance(center,after[first+10*11]);
+            for(int side=1;side<10;side++)Require(Mathf.Abs(Vector3.Distance(center,after[first+10*11+side])-radius)<.001f,"Rear growth became flat.");
+        }
+    }
+
+    private static void CheckTerrain(GameObject boss,SurfaceClingingTentacles tentacles,Vector3 origin)
+    {
+        var data=new TerrainData { heightmapResolution=33,size=new Vector3(20,3,20) };
+        GameObject terrainObject=null;
+        try
+        {
+            var heights=new float[33,33];
+            for(int z=0;z<33;z++)for(int x=0;x<33;x++)heights[z,x]=.15f+.12f*Mathf.Sin(x*.12f)+z*.003f;
+            data.SetHeights(0,0,heights);
+            terrainObject=Terrain.CreateTerrainGameObject(data);terrainObject.transform.position=origin;
+            var terrain=terrainObject.GetComponent<Terrain>();
+            boss.transform.position=origin+new Vector3(10,2,10);
+            boss.transform.position=new Vector3(boss.transform.position.x,terrain.SampleHeight(boss.transform.position)+origin.y+.15f,boss.transform.position.z);
+            Physics.SyncTransforms();
+            Call(tentacles,"ReleaseMesh");
+            bool found=false;
+            for(int frame=0;frame<150&&!found;frame++)
+            {
+                Call(tentacles,"Step",.04f);
+                foreach(object arm in (Array)Field(tentacles,"arms"))
+                    if(ArmField(arm,"phase").ToString()=="Holding" && ArmField(arm,"surface") is TerrainCollider)found=true;
+            }
+            Require(found,"No grip on uneven TerrainCollider.");
+            foreach(object arm in (Array)Field(tentacles,"arms"))
+            {
+                if(ArmField(arm,"phase").ToString()!="Holding" || !(ArmField(arm,"surface") is TerrainCollider))continue;
+                Vector3 point=(Vector3)ArmField(arm,"lastPoint"),normal=(Vector3)ArmField(arm,"normal");
+                Vector3 contact=point-normal*.018f;
+                Require(Mathf.Abs(contact.y-(terrain.SampleHeight(contact)+origin.y))<.04f,"Terrain grip floats above the heightmap.");
+            }
+        }
+        finally
+        {
+            if(terrainObject!=null)UnityEngine.Object.DestroyImmediate(terrainObject);
+            UnityEngine.Object.DestroyImmediate(data);
+        }
     }
 
     private static GameObject Box(string name,Vector3 point,Vector3 scale)
