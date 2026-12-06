@@ -83,11 +83,35 @@ public static class VerifySphereBoss
             var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
             var first=new GameObject("First test point").transform;first.position=end.position;
             var second=new GameObject("Second test point").transform;second.position=start.position;
+            var spawn=new GameObject("Small boss spawn test marker").transform;
+            spawn.SetPositionAndRotation(origin+new Vector3(-4,1,-3),Quaternion.Euler(0,73,0));
+            patrol.GetType().GetField("smallBossSpawnPoint",Private).SetValue(patrol,spawn);
             patrol.SetRoute(new[]{first,second});
             var agent=boss.GetComponent<NavMeshAgent>();
             var rigidbody=boss.GetComponent<Rigidbody>();rigidbody.position=end.position;boss.transform.position=end.position;
             Call(patrol,"TickSpatial",.6f);
             Require(patrol.CurrentPoint==1,"Patrol did not advance to the next waypoint.");
+            Require(!fixture.GetRootGameObjects().Any(g=>g.name.EndsWith("(Small)")),"Copy spawned at the first checkpoint.");
+            boss.transform.localScale=Vector3.one*5f;
+            rigidbody.position=start.position;boss.transform.position=start.position;
+            Call(patrol,"TickSpatial",.6f);
+            var copies=fixture.GetRootGameObjects().Where(g=>g.name.EndsWith("(Small)")).ToArray();
+            Require(copies.Length==1,"Second checkpoint did not spawn exactly one copy.");
+            var copy=copies[0].GetComponent<SphereBossPatrol>();
+            Require(Vector3.Distance(copy.transform.position,spawn.position)<.001f && Quaternion.Angle(copy.transform.rotation,spawn.rotation)<.01f,"Copy ignores spawn marker pose.");
+            Require(Vector3.Distance(copy.transform.lossyScale,Vector3.one*1.5f)<.001f,"Copy scale is not relative to the parent boss size.");
+            Require(Field(copy,"smallBossSpawnPoint")==null && (bool)Field(copy,"smallBossSpawned"),"Copy can recursively spawn copies.");
+            Call(copy,"Awake");
+            Require(((Transform[])Field(copy,"patrolPoints")).SequenceEqual(new[]{first,second}),"Copy lost its route.");
+            var copyTendrils=copy.GetComponentInChildren<SurfaceClingingTentacles>();Call(copyTendrils,"Step",.04f);
+            var copyMotion=copy.GetComponent<SphereBossMotion>();Call(copyMotion,"Awake");Call(copyMotion,"StepGrowths",.04f);
+            Require(copyTendrils.GetComponent<MeshFilter>().sharedMesh!=boss.GetComponentInChildren<SurfaceClingingTentacles>().GetComponent<MeshFilter>().sharedMesh,"Copy shares the main boss runtime tendril mesh.");
+            Call(copy,"OnPointReached",1);Call(patrol,"OnPointReached",1);
+            patrol.SetRoute(new[]{first,second});Call(patrol,"OnPointReached",1);
+            Require(fixture.GetRootGameObjects().Count(g=>g.name.EndsWith("(Small)"))==1,"Waypoint loop or a child spawned another copy.");
+            UnityEngine.Object.DestroyImmediate(copy.gameObject);
+            boss.transform.localScale=Vector3.one;
+            patrol.GetType().GetField("smallBossSpawnPoint",Private).SetValue(patrol,null);
             patrol.SetRoute(new Transform[0]);agent.enabled=false;
             rigidbody.position=start.position;boss.transform.position=start.position;Physics.SyncTransforms();
             Vector3 upward=(Vector3)patrol.GetType().GetMethod("PlanSpatialStep",Private).Invoke(patrol,new object[]{start.position+new Vector3(0,3,2),.1f});
@@ -133,7 +157,7 @@ public static class VerifySphereBoss
             if(data!=null)UnityEngine.Object.DestroyImmediate(data);
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
-        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; second-checkpoint-only small copy with marker pose/relative scale/route, independent tendril mesh and no repeated/recursive spawn; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
             +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
     }
 

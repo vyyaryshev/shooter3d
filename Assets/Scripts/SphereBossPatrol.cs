@@ -16,6 +16,14 @@ public sealed class SphereBossPatrol : MonoBehaviour
     [SerializeField, Min(0.2f)] private float sampleRadius = 3f;
     [SerializeField, Min(0.1f)] private float retryInterval = 1f;
 
+    [Header("Small copy at the second checkpoint")]
+    [Tooltip("Assign a scene marker. The copy appears once when Patrol Points element 1 is reached.")]
+    [SerializeField] private Transform smallBossSpawnPoint;
+    [Tooltip("Optional clean prefab. Leave empty to copy this boss with its current appearance and route.")]
+    [SerializeField] private SphereBossPatrol smallBossPrefab;
+    [Tooltip("Size relative to this boss: 0.3 means 30% of its size.")]
+    [SerializeField, Range(0.05f, 0.95f)] private float smallBossScale = 0.3f;
+
     private NavMeshAgent agent;
     private Rigidbody body;
     private SphereCollider bodyShape;
@@ -26,6 +34,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
     private NavMeshPath path;
     private float waitRemaining, retryRemaining;
     private bool dead, travelling, finished, warned;
+    private bool smallBossSpawned;
     public int CurrentPoint { get; private set; }
     public bool IsDead => dead;
     public bool RouteBlocked { get; private set; }
@@ -61,6 +70,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
         Vector3 delta = point.position - body.position;
         if (delta.magnitude <= arrivalDistance)
         {
+            OnPointReached(CurrentPoint);
             CurrentPoint++;
             if (CurrentPoint >= patrolPoints.Length)
             {
@@ -125,6 +135,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
             }
             if (agent.remainingDistance > arrivalDistance) return;
             travelling = false; StopAgent(); waitRemaining = waitAtPoint;
+            OnPointReached(CurrentPoint);
             CurrentPoint++;
             if (CurrentPoint >= patrolPoints.Length)
             {
@@ -180,6 +191,32 @@ public sealed class SphereBossPatrol : MonoBehaviour
         patrolPoints = points ?? new Transform[0]; loop = repeat;
         CurrentPoint = 0; finished = travelling = false; waitRemaining = retryRemaining = 0f;
         if (agent != null) StopAgent();
+    }
+
+    private void OnPointReached(int pointIndex)
+    {
+        if (pointIndex != 1 || smallBossSpawned || smallBossSpawnPoint == null || dead) return;
+        smallBossSpawned = true;
+        // Configure under an inactive parent so the clone's Awake sees its final scale and settings.
+        // Cloning an active boss directly would run Awake before recursive spawning is disabled.
+        var staging = new GameObject("Small boss spawn staging");
+        staging.SetActive(false);
+        try
+        {
+            SphereBossPatrol copy = Instantiate(smallBossPrefab != null ? smallBossPrefab : this,
+                smallBossSpawnPoint.position, smallBossSpawnPoint.rotation, staging.transform);
+            copy.name = name + " (Small)";
+            copy.smallBossSpawnPoint = null; copy.smallBossPrefab = null; copy.smallBossSpawned = true;
+            copy.transform.localScale = Vector3.Scale(transform.lossyScale, Vector3.one * smallBossScale);
+            copy.SetRoute(patrolPoints, loop);
+            // An optional prefab can be inactive; the spawned copy must still become active.
+            copy.gameObject.SetActive(true);
+            copy.transform.SetParent(null, true);
+        }
+        finally
+        {
+            if (Application.isPlaying) Destroy(staging); else DestroyImmediate(staging);
+        }
     }
 
     public void HealthChanged(HealthChangedMessage message) { if (message.health <= 0) Die(); }
