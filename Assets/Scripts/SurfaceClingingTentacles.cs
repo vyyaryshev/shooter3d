@@ -49,7 +49,8 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     private Transform owner;
     private readonly RootPose[] history = new RootPose[64];
     private int historyHead, historyCount;
-    private float Reach => reach * lengthMultiplier;
+    // A larger body should not leave its upper roots unable to reach the ground beside it.
+    private float Reach => reach * lengthMultiplier + rootRadius * 2f * Mathf.Max(0f, Mathf.Abs(emissionRoot.lossyScale.x) - 1f);
     public int AttachedCount { get; private set; }
 
     private void Awake() { Initialize(); }
@@ -123,6 +124,9 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
                         {
                             arm.phase = Phase.Holding; arm.tip = arm.lastPoint; arm.tipVelocity = Vector3.zero;
                             arm.hold = 1.8f + Mathf.Repeat(i * 0.618034f, 1f) * 2.5f;
+                            // Long arms should spend time gripping, rather than mostly travelling out and back.
+                            float travelTime = distance / extendSpeed + distance * 1.5f / retractSpeed;
+                            arm.hold = Mathf.Max(arm.hold, 1f + travelTime * 1.5f) + Mathf.Repeat(i * 0.381966f, 1f) * 1.5f;
                         }
                     }
                     else
@@ -204,19 +208,26 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     {
         float angle = index * 2.39996323f;
         Vector3 side = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
-        int kind = index % 3; // Floor, wall, ceiling: do not let the nearest floor win every search.
-        for (int attempt = 0; attempt < 4; attempt++)
+        int preferredKind = index % 3;
+        // Keep a mix in enclosed spaces, but let every arm use the terrain in open areas.
+        for (int pass = 0; pass < 3; pass++)
         {
-            Vector3 direction = kind == 0 ? Vector3.down + side * (0.2f + attempt * 0.25f)
-                : kind == 2 ? Vector3.up + side * attempt * 0.25f
-                : Quaternion.AngleAxis(attempt * 90f, Vector3.up) * side + Vector3.up * 0.45f;
-            if (!RaySurface(root, direction, Reach, out RaycastHit hit) || hit.distance < 0.25f) continue;
-            if (kind == 0 && hit.normal.y < 0.5f || kind == 2 && hit.normal.y > -0.5f || kind == 1 && Mathf.Abs(hit.normal.y) > 0.5f) continue;
-            arm.surface = hit.collider;
-            arm.localPoint = hit.collider.transform.InverseTransformPoint(hit.point);
-            arm.localNormal = hit.collider.transform.InverseTransformDirection(hit.normal).normalized;
-            arm.normal = hit.normal; arm.lastPoint = hit.point + hit.normal * 0.018f;
-            return true;
+            int kind = preferredKind;
+            if (pass == 1) kind = preferredKind == 0 ? 1 : 0;
+            if (pass == 2) kind = preferredKind == 2 ? 1 : 2;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                Vector3 direction = kind == 0 ? Vector3.down + side * (attempt * 0.25f)
+                    : kind == 2 ? Vector3.up + side * attempt * 0.25f
+                    : Quaternion.AngleAxis(attempt * 90f, Vector3.up) * side + Vector3.up * 0.45f;
+                if (!RaySurface(root, direction, Reach, out RaycastHit hit) || hit.distance < 0.25f) continue;
+                if (kind == 0 && hit.normal.y < 0.5f || kind == 2 && hit.normal.y > -0.5f || kind == 1 && Mathf.Abs(hit.normal.y) > 0.5f) continue;
+                arm.surface = hit.collider;
+                arm.localPoint = hit.collider.transform.InverseTransformPoint(hit.point);
+                arm.localNormal = hit.collider.transform.InverseTransformDirection(hit.normal).normalized;
+                arm.normal = hit.normal; arm.lastPoint = hit.point + hit.normal * 0.018f;
+                return true;
+            }
         }
         return false;
     }

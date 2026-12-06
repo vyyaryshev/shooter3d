@@ -134,7 +134,7 @@ public static class VerifySphereBoss
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
         return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
-            +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths, uneven TerrainCollider, circular sections and death pass. No Play Mode.";
+            +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
     }
 
     private static void CheckTrailAndReturn(GameObject boss,SurfaceClingingTentacles tentacles,object arm)
@@ -203,22 +203,38 @@ public static class VerifySphereBoss
             var terrain=terrainObject.GetComponent<Terrain>();
             boss.transform.position=origin+new Vector3(10,2,10);
             boss.transform.position=new Vector3(boss.transform.position.x,terrain.SampleHeight(boss.transform.position)+origin.y+.15f,boss.transform.position.z);
-            Physics.SyncTransforms();
+            Vector3 ground=boss.transform.position;
+            for(int size=0;size<2;size++)
+            {
+                boss.transform.localScale=Vector3.one*(size==0?1f:5f);
+                boss.transform.position=ground+Vector3.up*(size==0?0f:3.55f);
+                Physics.SyncTransforms();Call(tentacles,"ReleaseMesh");
+                var gripped=new bool[30];int peak=0,totalHeld=0,samples=0;
+                for(int frame=0;frame<450;frame++)
+                {
+                    Call(tentacles,"Step",.04f);
+                    var arms=(Array)Field(tentacles,"arms");int held=0;
+                    for(int index=0;index<arms.Length;index++)
+                    {
+                        object arm=arms.GetValue(index);
+                        if(ArmField(arm,"phase").ToString()!="Holding" || !(ArmField(arm,"surface") is TerrainCollider))continue;
+                        gripped[index]=true;held++;
+                        Vector3 point=(Vector3)ArmField(arm,"lastPoint"),normal=(Vector3)ArmField(arm,"normal");
+                        Vector3 contact=point-normal*.018f;
+                        Require(Mathf.Abs(contact.y-(terrain.SampleHeight(contact)+origin.y))<.04f,"Terrain grip floats above the heightmap.");
+                    }
+                    peak=Mathf.Max(peak,held);
+                    if(frame>=150){totalHeld+=held;samples++;}
+                }
+                Require(gripped.All(g=>g),"Some tendrils never grip open Terrain at scale "+boss.transform.localScale.x+": "+gripped.Count(g=>g)+"/30.");
+                Require(peak>=20 && totalHeld/(float)samples>15f,"Most tendrils stay free at scale "+boss.transform.localScale.x+": peak="+peak+", mean="+totalHeld/(float)samples);
+            }
+            boss.transform.position=ground+Vector3.up*80f;Physics.SyncTransforms();
             Call(tentacles,"ReleaseMesh");
-            bool found=false;
-            for(int frame=0;frame<150&&!found;frame++)
+            for(int frame=0;frame<100;frame++)
             {
                 Call(tentacles,"Step",.04f);
-                foreach(object arm in (Array)Field(tentacles,"arms"))
-                    if(ArmField(arm,"phase").ToString()=="Holding" && ArmField(arm,"surface") is TerrainCollider)found=true;
-            }
-            Require(found,"No grip on uneven TerrainCollider.");
-            foreach(object arm in (Array)Field(tentacles,"arms"))
-            {
-                if(ArmField(arm,"phase").ToString()!="Holding" || !(ArmField(arm,"surface") is TerrainCollider))continue;
-                Vector3 point=(Vector3)ArmField(arm,"lastPoint"),normal=(Vector3)ArmField(arm,"normal");
-                Vector3 contact=point-normal*.018f;
-                Require(Mathf.Abs(contact.y-(terrain.SampleHeight(contact)+origin.y))<.04f,"Terrain grip floats above the heightmap.");
+                Require(tentacles.AttachedCount==0,"Tendrils reach distant terrain across the scene.");
             }
         }
         finally
