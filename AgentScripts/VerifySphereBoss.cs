@@ -98,6 +98,7 @@ public static class VerifySphereBoss
             var copies=fixture.GetRootGameObjects().Where(g=>g.name.EndsWith("(Small)")).ToArray();
             Require(copies.Length==1,"Second checkpoint did not spawn exactly one copy.");
             var copy=copies[0].GetComponent<SphereBossPatrol>();
+            Require(copy.GetComponent<SphereBossSkirmisher>()!=null,"Small copy has no skirmisher behaviour.");
             Require(Vector3.Distance(copy.transform.position,spawn.position)<.001f && Quaternion.Angle(copy.transform.rotation,spawn.rotation)<.01f,"Copy ignores spawn marker pose.");
             Require(Vector3.Distance(copy.transform.lossyScale,Vector3.one*1.5f)<.001f,"Copy scale is not relative to the parent boss size.");
             Require(Field(copy,"smallBossSpawnPoint")==null && (bool)Field(copy,"smallBossSpawned"),"Copy can recursively spawn copies.");
@@ -120,6 +121,7 @@ public static class VerifySphereBoss
             Require(blockedStep.x>0f&&blockedStep.x<2f,"Spatial movement passes through a wall.");
             Vector3 sliding=(Vector3)patrol.GetType().GetMethod("PlanSpatialStep",Private).Invoke(patrol,new object[]{start.position+new Vector3(5,0,4),10f});
             Require(sliding.x<2f&&sliding.z>2f,"Spatial movement does not slide along a wall.");
+            CheckSkirmisher(boss,prefab,fixture,start.position,end.position);
             Box("Test ceiling",origin+new Vector3(0,4.1f,0),new Vector3(14,.4f,14));
             Physics.SyncTransforms();
             var tentacles=boss.GetComponentInChildren<SurfaceClingingTentacles>();
@@ -157,8 +159,38 @@ public static class VerifySphereBoss
             if(data!=null)UnityEngine.Object.DestroyImmediate(data);
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
-        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; second-checkpoint-only small copy with marker pose/relative scale/route, independent tendril mesh and no repeated/recursive spawn; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; second-checkpoint-only small copy with skirmisher/marker pose/relative scale/route, independent tendril mesh and no repeated/recursive spawn; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
             +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
+    }
+
+    private static void CheckSkirmisher(GameObject boss,GameObject prefab,Scene fixture,Vector3 start,Vector3 end)
+    {
+        var ai=boss.AddComponent<SphereBossSkirmisher>();Call(ai,"Awake");
+        Require((bool)Field(boss.GetComponent<SphereBossPatrol>(),"externalControl"),"Patrol still competes with skirmisher movement.");
+        Require((bool)ai.GetType().GetMethod("TryFindPath",Private).Invoke(ai,new object[]{start,end}),"Skirmisher has no maze path.");
+        var path=(NavMeshPath)Field(ai,"path");Require(path.corners.Length>=3,"Skirmisher runs straight through the wall.");
+        Require((float)Field(ai,"circleSpeed")>15f && (float)Field(ai,"lungeSpeed")>(float)Field(ai,"circleSpeed"),"Skirmisher speeds do not create a fast rush.");
+        var peer=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);peer.transform.position=start+Vector3.back*5;
+        var peerAi=peer.AddComponent<SphereBossSkirmisher>();Call(peerAi,"Awake");
+        Require((bool)ai.GetType().GetMethod("AcquireAttack",Private).Invoke(ai,null),"First skirmisher cannot claim an attack.");
+        Require(!(bool)peerAi.GetType().GetMethod("AcquireAttack",Private).Invoke(peerAi,null),"Two skirmishers attack at once.");
+        Call(ai,"ReleaseAttack");
+        Require((bool)peerAi.GetType().GetMethod("AcquireAttack",Private).Invoke(peerAi,null),"Next skirmisher cannot take its turn.");
+        UnityEngine.Object.DestroyImmediate(peer);
+        Require((bool)ai.GetType().GetMethod("AcquireAttack",Private).Invoke(ai,null),"Destroyed skirmisher kept the attack slot.");
+        Call(ai,"ReleaseAttack");
+        var victim=GameObject.CreatePrimitive(PrimitiveType.Capsule);victim.name="Skirmisher test target";
+        victim.AddComponent<Health>();
+        Vector3 center=boss.transform.TransformPoint(boss.GetComponent<SphereCollider>().center);
+        victim.transform.position=center+Vector3.left*1.8f;ai.SetTarget(victim.transform);Physics.SyncTransforms();
+        Require((bool)ai.GetType().GetMethod("CanStrike",Private).Invoke(ai,null),"Clear close target cannot be struck.");
+        var wall=Box("Strike occlusion wall",center+Vector3.left*.9f,new Vector3(.15f,4,2));Physics.SyncTransforms();
+        Require(!(bool)ai.GetType().GetMethod("CanStrike",Private).Invoke(ai,null),"Skirmisher damages through a wall.");
+        UnityEngine.Object.DestroyImmediate(wall);victim.transform.position=center+Vector3.left*20f;Physics.SyncTransforms();
+        Require(!(bool)ai.GetType().GetMethod("CanStrike",Private).Invoke(ai,null),"Skirmisher damages a distant target.");
+        UnityEngine.Object.DestroyImmediate(victim);
+        // Return the shared fixture to the slow boss settings for the remaining animation tests.
+        boss.GetComponentInChildren<SurfaceClingingTentacles>().SetMotionSpeed(0f);
     }
 
     private static void CheckTrailAndReturn(GameObject boss,SurfaceClingingTentacles tentacles,object arm)

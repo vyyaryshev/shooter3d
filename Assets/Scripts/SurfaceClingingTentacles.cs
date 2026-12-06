@@ -46,12 +46,17 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
     private readonly RaycastHit[] hits = new RaycastHit[20];
     private bool retracting;
     private float elapsed;
+    private float motionSpeed;
     private Transform owner;
     private readonly RootPose[] history = new RootPose[64];
     private int historyHead, historyCount;
     // A larger body should not leave its upper roots unable to reach the ground beside it.
     private float Reach => reach * lengthMultiplier + rootRadius * 2f * Mathf.Max(0f, Mathf.Abs(emissionRoot.lossyScale.x) - 1f);
+    private float ExtendRate => Mathf.Max(extendSpeed, motionSpeed * 1.3f);
+    private float RetractRate => Mathf.Max(retractSpeed, motionSpeed * 1.6f);
     public int AttachedCount { get; private set; }
+
+    public void SetMotionSpeed(float worldSpeed) { motionSpeed = Mathf.Max(0f, worldSpeed); }
 
     private void Awake() { Initialize(); }
     private void Initialize()
@@ -119,13 +124,13 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
                     if (distance > Reach || blocked || retracting) BeginReturn(arm, root);
                     else if (arm.phase == Phase.Extending)
                     {
-                        if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, arm.lastPoint, ref arm.tipVelocity, 0.13f, extendSpeed, deltaTime);
+                        if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, arm.lastPoint, ref arm.tipVelocity, 0.13f, ExtendRate, deltaTime);
                         if (Vector3.Distance(arm.tip, arm.lastPoint) < 0.025f)
                         {
                             arm.phase = Phase.Holding; arm.tip = arm.lastPoint; arm.tipVelocity = Vector3.zero;
                             arm.hold = 1.8f + Mathf.Repeat(i * 0.618034f, 1f) * 2.5f;
                             // Long arms should spend time gripping, rather than mostly travelling out and back.
-                            float travelTime = distance / extendSpeed + distance * 1.5f / retractSpeed;
+                            float travelTime = distance / ExtendRate + distance * 1.5f / RetractRate;
                             arm.hold = Mathf.Max(arm.hold, 1f + travelTime * 1.5f) + Mathf.Repeat(i * 0.381966f, 1f) * 1.5f;
                         }
                     }
@@ -146,7 +151,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
             }
             if (arm.phase == Phase.Seeking && !finishedReturn)
             {
-                if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, retracting ? root : freeTip, ref arm.tipVelocity, 0.2f, extendSpeed, deltaTime);
+                if (deltaTime > 0f) arm.tip = Vector3.SmoothDamp(arm.tip, retracting ? root : freeTip, ref arm.tipVelocity, 0.2f, ExtendRate, deltaTime);
                 arm.normal = outward;
             }
             RenderArm(i, root, arm);
@@ -194,7 +199,7 @@ public sealed class SurfaceClingingTentacles : MonoBehaviour
         arm.returnPath[segments] = arm.tip;
         float length = 0f;
         for (int i = 1; i <= segments; i++) length += Vector3.Distance(arm.returnPath[i - 1], arm.returnPath[i]);
-        arm.returnDuration = Mathf.Max(0.3f, length * 1.5f / retractSpeed);
+        arm.returnDuration = Mathf.Max(0.3f, length * 1.5f / RetractRate);
     }
 
     private Vector3 ReturnPoint(Arm arm, Vector3 root, float t)

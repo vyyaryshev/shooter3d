@@ -35,6 +35,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
     private float waitRemaining, retryRemaining;
     private bool dead, travelling, finished, warned;
     private bool smallBossSpawned;
+    private bool externalControl;
     public int CurrentPoint { get; private set; }
     public bool IsDead => dead;
     public bool RouteBlocked { get; private set; }
@@ -53,9 +54,11 @@ public sealed class SphereBossPatrol : MonoBehaviour
         agent.stoppingDistance = arrivalDistance * 0.5f;
     }
 
-    private void Start() { if (movementMode == MovementMode.NavMesh) TryStartLeg(); }
-    private void Update() { if (movementMode == MovementMode.NavMesh) Tick(Time.deltaTime); }
-    private void FixedUpdate() { if (movementMode == MovementMode.SpatialWaypoints) TickSpatial(Time.fixedDeltaTime); }
+    private void Start() { if (!externalControl && movementMode == MovementMode.NavMesh) TryStartLeg(); }
+    private void Update() { if (!externalControl && movementMode == MovementMode.NavMesh) Tick(Time.deltaTime); }
+    private void FixedUpdate() { if (!externalControl && movementMode == MovementMode.SpatialWaypoints) TickSpatial(Time.fixedDeltaTime); }
+
+    public void UseSkirmisherControl() { externalControl = true; StopAgent(); }
 
     private void TickSpatial(float deltaTime)
     {
@@ -209,6 +212,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
             copy.smallBossSpawnPoint = null; copy.smallBossPrefab = null; copy.smallBossSpawned = true;
             copy.transform.localScale = Vector3.Scale(transform.lossyScale, Vector3.one * smallBossScale);
             copy.SetRoute(patrolPoints, loop);
+            if (!copy.TryGetComponent<SphereBossSkirmisher>(out _)) copy.gameObject.AddComponent<SphereBossSkirmisher>();
             // An optional prefab can be inactive; the spawned copy must still become active.
             copy.gameObject.SetActive(true);
             copy.transform.SetParent(null, true);
