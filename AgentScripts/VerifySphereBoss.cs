@@ -42,7 +42,8 @@ public static class VerifySphereBoss
         Require(eyes.Length==2 && eyes.All(e=>e.sharedMesh.vertexCount==8), "Expected two angular six-corner eyes.");
         Require(eyes.All(e=>e.GetComponent<Renderer>().sharedMaterial.GetColor("_EmissionColor").maxColorComponent>1), "Eyes do not emit light.");
 
-        var live = UnityEngine.Object.FindObjectsByType<SphereBossPatrol>(FindObjectsSortMode.None).First(b=>b.gameObject.scene==original);
+        var live = UnityEngine.Object.FindObjectsByType<SphereBossPatrol>(FindObjectsSortMode.None)
+            .First(b=>b.gameObject.scene==original && b.GetComponent<SphereBossSkirmisher>()==null);
         var route = new SerializedObject(live).FindProperty("patrolPoints");
         var query = new NavMeshQueryFilter { agentTypeID=0,areaMask=NavMesh.AllAreas };
         int routes=route.arraySize;
@@ -64,6 +65,7 @@ public static class VerifySphereBoss
         try
         {
             Vector3 origin=new Vector3(600,600,600);
+            CheckSmallCloudExclusion(prefab,fixture,origin);
             Box("Test floor",origin+Vector3.down*.25f,new Vector3(14,.5f,14));
             var wall=Box("Test wall",origin+new Vector3(3,2,0),new Vector3(.4f,4,6));
             Physics.SyncTransforms();
@@ -151,8 +153,26 @@ public static class VerifySphereBoss
             if(data!=null)UnityEngine.Object.DestroyImmediate(data);
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
-        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; immediate startup rear cloud without waypoints: black prewarmed particles, scale-5 rear coverage, follows turns, lethal player contact/front safe, no enemy damage or duplicate cloud, death shutdown; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; hunter variants at scales 0.59/1.11/5 never emit clouds; main boss immediate startup rear cloud without waypoints: black prewarmed particles, scale-5 rear coverage, follows turns, lethal player contact/front safe, no enemy damage or duplicate cloud, death shutdown; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
             +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
+    }
+
+    private static void CheckSmallCloudExclusion(GameObject prefab,Scene fixture,Vector3 origin)
+    {
+        foreach(float scale in new[]{.59f,1.11f,5f})
+        {
+            var small=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);
+            try
+            {
+                small.transform.position=origin;small.transform.localScale=Vector3.one*scale;
+                var patrol=small.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
+                var hunter=small.AddComponent<SphereBossSkirmisher>();Call(hunter,"Awake");
+                if(scale==5f)hunter.enabled=false;
+                Call(patrol,"Start");Call(patrol,"Start");
+                Require(small.GetComponentInChildren<SphereBossRearCloud>(true)==null,"Hunter variant emits a cloud at scale "+scale);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(small); }
+        }
     }
 
     private static void CheckRearCloud(GameObject boss,SphereBossRearCloud cloud)

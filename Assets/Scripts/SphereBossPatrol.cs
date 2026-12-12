@@ -200,6 +200,8 @@ public sealed class SphereBossPatrol : MonoBehaviour
     private void CreateRearCloud()
     {
         if (rearCloudSpawned || !rearCloudEnabled || dead || health.GetHealth() <= 0) return;
+        // Hunter variants share this controller for health/death, but never emit the main boss cloud.
+        if (TryGetComponent<SphereBossSkirmisher>(out _)) return;
         rearCloud = SphereBossRearCloud.Create(this);
         rearCloudSpawned = true;
     }
