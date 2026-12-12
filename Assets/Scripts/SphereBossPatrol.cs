@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.Serialization;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
@@ -16,9 +17,10 @@ public sealed class SphereBossPatrol : MonoBehaviour
     [SerializeField, Min(0.2f)] private float sampleRadius = 3f;
     [SerializeField, Min(0.1f)] private float retryInterval = 1f;
 
-    [Header("Lethal rear cloud at the second checkpoint")]
-    [Tooltip("Create a black particle cloud behind the boss when Patrol Points element 1 is reached.")]
-    [SerializeField] private bool rearCloudAtSecondCheckpoint = true;
+    [Header("Lethal rear cloud")]
+    [Tooltip("Create a black particle cloud behind the boss immediately when it starts.")]
+    [FormerlySerializedAs("rearCloudAtSecondCheckpoint")]
+    [SerializeField] private bool rearCloudEnabled = true;
 
     private NavMeshAgent agent;
     private Rigidbody body;
@@ -51,7 +53,11 @@ public sealed class SphereBossPatrol : MonoBehaviour
         agent.stoppingDistance = arrivalDistance * 0.5f;
     }
 
-    private void Start() { if (!externalControl && movementMode == MovementMode.NavMesh) TryStartLeg(); }
+    private void Start()
+    {
+        CreateRearCloud();
+        if (!externalControl && movementMode == MovementMode.NavMesh) TryStartLeg();
+    }
     private void Update() { if (!externalControl && movementMode == MovementMode.NavMesh) Tick(Time.deltaTime); }
     private void FixedUpdate() { if (!externalControl && movementMode == MovementMode.SpatialWaypoints) TickSpatial(Time.fixedDeltaTime); }
 
@@ -70,7 +76,6 @@ public sealed class SphereBossPatrol : MonoBehaviour
         Vector3 delta = point.position - body.position;
         if (delta.magnitude <= arrivalDistance)
         {
-            OnPointReached(CurrentPoint);
             CurrentPoint++;
             if (CurrentPoint >= patrolPoints.Length)
             {
@@ -135,7 +140,6 @@ public sealed class SphereBossPatrol : MonoBehaviour
             }
             if (agent.remainingDistance > arrivalDistance) return;
             travelling = false; StopAgent(); waitRemaining = waitAtPoint;
-            OnPointReached(CurrentPoint);
             CurrentPoint++;
             if (CurrentPoint >= patrolPoints.Length)
             {
@@ -193,9 +197,9 @@ public sealed class SphereBossPatrol : MonoBehaviour
         if (agent != null) StopAgent();
     }
 
-    private void OnPointReached(int pointIndex)
+    private void CreateRearCloud()
     {
-        if (pointIndex != 1 || rearCloudSpawned || !rearCloudAtSecondCheckpoint || dead) return;
+        if (rearCloudSpawned || !rearCloudEnabled || dead || health.GetHealth() <= 0) return;
         rearCloud = SphereBossRearCloud.Create(this);
         rearCloudSpawned = true;
     }

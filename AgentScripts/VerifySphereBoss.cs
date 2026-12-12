@@ -81,6 +81,10 @@ public static class VerifySphereBoss
 
             var boss=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);boss.transform.position=start.position;
             var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
+            patrol.SetRoute(new Transform[0]);
+            Call(patrol,"Start");
+            var cloud=boss.GetComponentInChildren<SphereBossRearCloud>();
+            Require(cloud!=null,"Cloud did not appear immediately on startup without waypoints.");
             var first=new GameObject("First test point").transform;first.position=end.position;
             var second=new GameObject("Second test point").transform;second.position=start.position;
             patrol.SetRoute(new[]{first,second});
@@ -88,16 +92,16 @@ public static class VerifySphereBoss
             var rigidbody=boss.GetComponent<Rigidbody>();rigidbody.position=end.position;boss.transform.position=end.position;
             Call(patrol,"TickSpatial",.6f);
             Require(patrol.CurrentPoint==1,"Patrol did not advance to the next waypoint.");
-            Require(boss.GetComponentInChildren<SphereBossRearCloud>()==null,"Cloud spawned at the first checkpoint.");
+            Require(boss.GetComponentInChildren<SphereBossRearCloud>()==cloud,"First checkpoint replaced the startup cloud.");
             boss.transform.localScale=Vector3.one*5f;
             rigidbody.position=start.position;boss.transform.position=start.position;
             Call(patrol,"TickSpatial",.6f);
-            var cloud=boss.GetComponentInChildren<SphereBossRearCloud>();
-            Require(cloud!=null,"Second checkpoint did not create the rear cloud.");
+            Require(boss.GetComponentInChildren<SphereBossRearCloud>()==cloud,"Second checkpoint replaced the startup cloud.");
             Require(fixture.GetRootGameObjects().Count(g=>g.GetComponent<SphereBossPatrol>()!=null)==1,"Checkpoint still spawns a small boss.");
+            Physics.SyncTransforms();
             CheckRearCloud(boss,cloud);
-            Call(patrol,"OnPointReached",1);
-            patrol.SetRoute(new[]{first,second});Call(patrol,"OnPointReached",1);
+            Call(patrol,"Start");
+            patrol.SetRoute(new[]{first,second});Call(patrol,"Start");
             Require(boss.GetComponentsInChildren<SphereBossRearCloud>().Length==1,"Waypoint loop duplicated the cloud.");
             boss.transform.localScale=Vector3.one;
             patrol.SetRoute(new Transform[0]);agent.enabled=false;
@@ -147,7 +151,7 @@ public static class VerifySphereBoss
             if(data!=null)UnityEngine.Object.DestroyImmediate(data);
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
-        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; second-checkpoint rear cloud replaces the copy: black prewarmed particles, scale-5 rear coverage, follows turns, lethal player contact/front safe, no enemy damage or duplicate cloud, death shutdown; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; immediate startup rear cloud without waypoints: black prewarmed particles, scale-5 rear coverage, follows turns, lethal player contact/front safe, no enemy damage or duplicate cloud, death shutdown; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
             +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
     }
 
