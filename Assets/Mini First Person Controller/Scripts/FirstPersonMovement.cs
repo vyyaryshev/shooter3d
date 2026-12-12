@@ -15,8 +15,13 @@ public class FirstPersonMovement : MonoBehaviour
     public Key runningKey = Key.LeftShift;
 
     [Header("Jump")]
-    public float jumpForce = 7f;
+    [Tooltip("Full jump height in metres, independent of Rigidbody mass.")]
+    [SerializeField, Min(0.1f)] private float jumpHeight = 1.8f;
     public Key jumpKey = Key.Space;
+    [SerializeField, Min(0f)] private float coyoteTime = 0.12f;
+    [SerializeField, Min(0f)] private float jumpBufferTime = 0.12f;
+    [SerializeField, Min(1f)] private float fallingGravityMultiplier = 1.8f;
+    [SerializeField, Min(1f)] private float releasedJumpGravityMultiplier = 2f;
 
     [Header("Dodge")]
     [SerializeField] private Key dodgeKey = Key.LeftCtrl;
@@ -53,6 +58,8 @@ public class FirstPersonMovement : MonoBehaviour
     private float nextDodgeTime;
     private Collider movementCollider;
     private readonly RaycastHit[] wallHits = new RaycastHit[16];
+    private readonly RaycastHit[] groundHits = new RaycastHit[16];
+    private float jumpBufferRemaining, coyoteRemaining;
     private bool jumpRequested;
     private bool wallRunNeedsRelease;
     private float wallRunRemaining;
@@ -101,6 +108,8 @@ public class FirstPersonMovement : MonoBehaviour
         CheckGround();
         bool jumpPressed = jumpRequested;
         jumpRequested = false;
+        jumpBufferRemaining = jumpPressed ? jumpBufferTime : Mathf.Max(0f, jumpBufferRemaining - Time.fixedDeltaTime);
+        coyoteRemaining = isGrounded ? coyoteTime : Mathf.Max(0f, coyoteRemaining - Time.fixedDeltaTime);
         if (isGrounded)
         {
             wallRunNeedsRelease = false;
@@ -168,10 +177,23 @@ public class FirstPersonMovement : MonoBehaviour
         rigidbody.linearVelocity = worldVelocity;
 
         // Прыжок
-        if (jumpPressed && isGrounded)
+        TryGroundJump();
+        if (!isGrounded && rigidbody.useGravity)
         {
-            rigidbody.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
+            float multiplier = rigidbody.linearVelocity.y < 0f ? fallingGravityMultiplier
+                : !Keyboard.current[jumpKey].isPressed ? releasedJumpGravityMultiplier : 1f;
+            rigidbody.AddForce(Physics.gravity * (multiplier - 1f), ForceMode.Acceleration);
         }
+    }
+
+    private bool TryGroundJump()
+    {
+        if (jumpBufferRemaining <= 0f || coyoteRemaining <= 0f) return false;
+        Vector3 velocity = rigidbody.linearVelocity;
+        velocity.y = Mathf.Sqrt(2f * Mathf.Abs(Physics.gravity.y) * jumpHeight);
+        rigidbody.linearVelocity = velocity;
+        jumpBufferRemaining = coyoteRemaining = 0f; isGrounded = false;
+        return true;
     }
 
     private bool TryWallRun(bool jumpPressed)
@@ -294,6 +316,7 @@ public class FirstPersonMovement : MonoBehaviour
     {
         EndWallRun();
         jumpRequested = false;
+        jumpBufferRemaining = coyoteRemaining = 0f;
         wallJumpControlUntil = 0f;
         wallJumpAllowedUntil = -1f;
         wallJumpAvailable = false;
@@ -306,25 +329,35 @@ public class FirstPersonMovement : MonoBehaviour
     private void CheckGround()
     {
         isGrounded = false;
-
-        Vector3 rayStart = transform.position + Vector3.up * 0.1f;
-
-        if (Physics.Raycast(rayStart, Vector3.down, out RaycastHit hit, groundCheckDistance, groundMask))
+        if (rigidbody.linearVelocity.y > 0.5f) return;
+        GroundProbe(out Vector3 origin, out float radius, out float distance);
+        int count = Physics.SphereCastNonAlloc(origin, radius, Vector3.down, groundHits, distance,
+            groundMask, QueryTriggerInteraction.Ignore);
+        float minimumUp = Mathf.Cos(maxGroundAngle * Mathf.Deg2Rad);
+        for (int i = 0; i < count; i++)
         {
-            float angle = Vector3.Angle(hit.normal, Vector3.up);
-
-            if (angle <= maxGroundAngle)
-            {
-                isGrounded = true;
-            }
+            RaycastHit hit = groundHits[i];
+            if (hit.transform.IsChildOf(transform) || hit.rigidbody == rigidbody || hit.normal.y < minimumUp) continue;
+            isGrounded = true; return;
         }
+    }
+
+    private void GroundProbe(out Vector3 origin, out float radius, out float distance)
+    {
+        if (movementCollider == null) movementCollider = GetComponent<Collider>();
+        Bounds bounds = movementCollider != null ? movementCollider.bounds : new Bounds(transform.position, Vector3.one);
+        radius = Mathf.Clamp(Mathf.Min(bounds.extents.x, bounds.extents.z) * 0.4f, 0.05f, 0.25f);
+        origin = new Vector3(bounds.center.x, bounds.min.y + radius + 0.1f, bounds.center.z);
+        distance = 0.1f + Mathf.Clamp(groundCheckDistance, 0.02f, 0.18f);
     }
 
     private void OnDrawGizmosSelected()
     {
         Gizmos.color = isGrounded ? Color.green : Color.red;
 
-        Vector3 rayStart = transform.position + Vector3.up * 0.1f;
-        Gizmos.DrawLine(rayStart, rayStart + Vector3.down * groundCheckDistance);
+        GroundProbe(out Vector3 origin, out float radius, out float distance);
+        Gizmos.DrawWireSphere(origin, radius);
+        Gizmos.DrawLine(origin, origin + Vector3.down * distance);
+        Gizmos.DrawWireSphere(origin + Vector3.down * distance, radius);
     }
 }
