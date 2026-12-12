@@ -12,6 +12,31 @@ public sealed class SphereBossRearCloud : MonoBehaviour
     private ParticleSystem smoke;
     private Material material;
     private readonly Collider[] overlaps = new Collider[64];
+    private readonly ParticleSystem.Particle[] particles = new ParticleSystem.Particle[1000];
+    private Vector3 emissionHalfSize;
+    private float frontLimit;
+
+    private void OnEnable()
+    {
+        // Restore runtime references after a script reload while the user's game is running.
+        owner = GetComponentInParent<SphereBossPatrol>();
+        hazard = GetComponent<BoxCollider>(); smoke = GetComponent<ParticleSystem>();
+        var shared = GetComponent<ParticleSystemRenderer>().sharedMaterial;
+        if (shared != null && shared.name == "Black rear cloud (runtime)") material = shared;
+        if (owner != null) SetGeometry();
+    }
+
+    private void SetGeometry()
+    {
+        float radius = 1f; Vector3 center = Vector3.up * 1.4f;
+        if (owner.TryGetComponent<SphereCollider>(out var body)) { radius = body.radius; center = body.center; }
+        emissionHalfSize = halfSizeInBodyRadii * radius;
+        frontLimit = emissionHalfSize.z + radius * 0.4f;
+        transform.localPosition = center + Vector3.back * (radius * 0.5f + emissionHalfSize.z);
+        // BoxCollider auto-fits a ParticleSystem's default bounds on creation in Play Mode.
+        // Its generated center can be 12.5 local units away from the actual emitter.
+        hazard.center = Vector3.zero; hazard.size = emissionHalfSize * 2f;
+    }
 
     public static SphereBossRearCloud Create(SphereBossPatrol boss)
     {
@@ -26,13 +51,10 @@ public sealed class SphereBossRearCloud : MonoBehaviour
     private void Initialize(SphereBossPatrol boss)
     {
         owner = boss;
-        float radius = 1f; Vector3 center = Vector3.up * 1.4f;
-        if (boss.TryGetComponent<SphereCollider>(out var body)) { radius = body.radius; center = body.center; }
-        Vector3 halfSize = halfSizeInBodyRadii * radius;
-        // The front of the cloud ends half a body radius behind the boss center.
-        // Parenting keeps the lethal volume and visible particles together through turns.
-        transform.localPosition = center + Vector3.back * (radius * 0.5f + halfSize.z);
-        hazard = GetComponent<BoxCollider>(); hazard.isTrigger = true; hazard.size = halfSize * 2f;
+        hazard = GetComponent<BoxCollider>(); smoke = GetComponent<ParticleSystem>();
+        SetGeometry();
+        float radius = boss.TryGetComponent<SphereCollider>(out var body) ? body.radius : 1f;
+        hazard.isTrigger = true;
 
         Shader shader = Resources.Load<Shader>("SphereBoss/BlackCloud");
         if (shader == null)
@@ -53,7 +75,7 @@ public sealed class SphereBossRearCloud : MonoBehaviour
         main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
         var emission = smoke.emission; emission.enabled = true; emission.rateOverTime = particlesPerSecond;
         var shape = smoke.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Box;
-        shape.scale = halfSize * 2f;
+        shape.scale = emissionHalfSize * 2f;
         var noise = smoke.noise; noise.enabled = true; noise.strength = radius * 0.25f; noise.frequency = 0.4f; noise.scrollSpeed = 0.3f;
         var color = smoke.colorOverLifetime; color.enabled = true;
         var gradient = new Gradient();
@@ -65,11 +87,30 @@ public sealed class SphereBossRearCloud : MonoBehaviour
         renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
         // Fill the cloud before enabling contact damage, rather than leaving an invisible lethal box.
         smoke.Simulate(2f, false, true, true); smoke.Play(false);
+        UpdateDangerVolume();
+    }
+
+    private void UpdateDangerVolume()
+    {
+        var bounds = new Bounds(Vector3.zero, emissionHalfSize * 2f);
+        int count = smoke.GetParticles(particles);
+        for (int i = 0; i < count; i++)
+        {
+            if (particles[i].GetCurrentColor(smoke).a <= 5) continue;
+            Vector3 puff = Vector3.one * (particles[i].GetCurrentSize(smoke) * 0.5f);
+            bounds.Encapsulate(particles[i].position - puff);
+            bounds.Encapsulate(particles[i].position + puff);
+        }
+        // Include visible puffs and their drift, but keep the player's approach in front safe.
+        Vector3 maximum = bounds.max; maximum.z = Mathf.Min(maximum.z, frontLimit);
+        bounds.SetMinMax(bounds.min, maximum);
+        hazard.center = bounds.center; hazard.size = bounds.size;
     }
 
     private void FixedUpdate()
     {
         if (!IsLethal) return;
+        UpdateDangerVolume();
         // Query as well as triggers: layer collision rules must not leave a safe hole in the smoke.
         Vector3 size = Vector3.Scale(hazard.size * 0.5f, Abs(transform.lossyScale));
         int count = Physics.OverlapBoxNonAlloc(transform.TransformPoint(hazard.center), size, overlaps,
@@ -77,7 +118,7 @@ public sealed class SphereBossRearCloud : MonoBehaviour
         for (int i = 0; i < count; i++) KillPlayer(overlaps[i]);
     }
 
-    private bool IsLethal => owner != null && !owner.IsDead && hazard != null && hazard.enabled && gameObject.activeInHierarchy;
+    private bool IsLethal => owner != null && !owner.IsDead && hazard != null && hazard.enabled && isActiveAndEnabled;
     private void OnTriggerEnter(Collider other) { if (IsLethal) KillPlayer(other); }
     private void OnTriggerStay(Collider other) { if (IsLethal) KillPlayer(other); }
 

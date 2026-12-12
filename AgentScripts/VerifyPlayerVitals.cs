@@ -89,7 +89,7 @@ public static class VerifyPlayerVitals
             SceneManager.SetActiveScene(original);EditorSceneManager.CloseScene(fixture,true);
         }
         Require(original.isDirty==dirty,"Player verification dirtied the user's scene.");
-        return "PASS: HP/critical/damage-trail animation, readable Cyrillic text, death overlay; existing Health drives death, movement/look/weapons disabled and body frozen at zero; grounded/airborne/trigger/rising checks, mass-independent height, falling-speed reset, coyote jump and no double jump; one cloud contact sets real Health from 1000 or 50000 to zero. No Play Mode.";
+        return "PASS: HP/critical/damage-trail animation, readable Cyrillic text, death overlay; existing Health drives death, movement/look/weapons disabled and body frozen at zero; grounded/airborne/trigger/rising checks, mass-independent height, falling-speed reset, coyote jump and no double jump; cloud auto-fitted collider offset reset, visible puff edge lethal, one contact sets real Health from 1000 or 50000 to zero. No Play Mode.";
     }
 
     private static void CheckCloudOneShot()
@@ -98,6 +98,9 @@ public static class VerifyPlayerVitals
         var boss=UnityEngine.Object.Instantiate(prefab);boss.transform.position=new Vector3(1200,1200,1200);
         var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");Call(patrol,"Start");
         var cloud=boss.GetComponentInChildren<SphereBossRearCloud>();Require(cloud!=null,"No lethal cloud for one-shot test.");
+        var box=cloud.GetComponent<BoxCollider>();box.center=new Vector3(0,0,12.5f);
+        Call(cloud,"SetGeometry");
+        Require(box.center==Vector3.zero,"ParticleSystem's auto-fitted collider offset survived initialization.");
         var target=new GameObject("One-shot test player");target.tag="Player";var health=target.AddComponent<Health>();
         var child=new GameObject("Player child collider");child.transform.SetParent(target.transform,false);child.AddComponent<CapsuleCollider>();
         target.transform.position=cloud.transform.position;
@@ -107,6 +110,14 @@ public static class VerifyPlayerVitals
             Physics.SyncTransforms();Call(cloud,"FixedUpdate");
             Require(health.GetHealth()==0,"Cloud contact did not one-shot "+hp+" HP.");
         }
+        var smoke=cloud.GetComponent<ParticleSystem>();float edge=smoke.shape.scale.x*.5f;
+        var puff=new ParticleSystem.Particle { position=new Vector3(edge+.25f,0,0),startSize=1.5f,
+            startLifetime=2f,remainingLifetime=1f,startColor=Color.black };
+        smoke.SetParticles(new[]{puff},1);
+        target.transform.position=cloud.transform.TransformPoint(new Vector3(edge+.95f,0,0));
+        var reset=new SerializedObject(health);reset.FindProperty("health").doubleValue=50000;reset.ApplyModifiedPropertiesWithoutUndo();
+        Physics.SyncTransforms();Call(cloud,"FixedUpdate");
+        Require(health.GetHealth()==0,"Visible smoke outside the emitter box is harmless.");
     }
 
     private static void CheckDeath()
