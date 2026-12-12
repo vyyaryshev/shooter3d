@@ -16,13 +16,9 @@ public sealed class SphereBossPatrol : MonoBehaviour
     [SerializeField, Min(0.2f)] private float sampleRadius = 3f;
     [SerializeField, Min(0.1f)] private float retryInterval = 1f;
 
-    [Header("Small copy at the second checkpoint")]
-    [Tooltip("Assign a scene marker. The copy appears once when Patrol Points element 1 is reached.")]
-    [SerializeField] private Transform smallBossSpawnPoint;
-    [Tooltip("Optional clean prefab. Leave empty to copy this boss with its current appearance and route.")]
-    [SerializeField] private SphereBossPatrol smallBossPrefab;
-    [Tooltip("Size relative to this boss: 0.3 means 30% of its size.")]
-    [SerializeField, Range(0.05f, 0.95f)] private float smallBossScale = 0.3f;
+    [Header("Lethal rear cloud at the second checkpoint")]
+    [Tooltip("Create a black particle cloud behind the boss when Patrol Points element 1 is reached.")]
+    [SerializeField] private bool rearCloudAtSecondCheckpoint = true;
 
     private NavMeshAgent agent;
     private Rigidbody body;
@@ -34,7 +30,8 @@ public sealed class SphereBossPatrol : MonoBehaviour
     private NavMeshPath path;
     private float waitRemaining, retryRemaining;
     private bool dead, travelling, finished, warned;
-    private bool smallBossSpawned;
+    private bool rearCloudSpawned;
+    private SphereBossRearCloud rearCloud;
     private bool externalControl;
     public int CurrentPoint { get; private set; }
     public bool IsDead => dead;
@@ -198,29 +195,9 @@ public sealed class SphereBossPatrol : MonoBehaviour
 
     private void OnPointReached(int pointIndex)
     {
-        if (pointIndex != 1 || smallBossSpawned || smallBossSpawnPoint == null || dead) return;
-        smallBossSpawned = true;
-        // Configure under an inactive parent so the clone's Awake sees its final scale and settings.
-        // Cloning an active boss directly would run Awake before recursive spawning is disabled.
-        var staging = new GameObject("Small boss spawn staging");
-        staging.SetActive(false);
-        try
-        {
-            SphereBossPatrol copy = Instantiate(smallBossPrefab != null ? smallBossPrefab : this,
-                smallBossSpawnPoint.position, smallBossSpawnPoint.rotation, staging.transform);
-            copy.name = name + " (Small)";
-            copy.smallBossSpawnPoint = null; copy.smallBossPrefab = null; copy.smallBossSpawned = true;
-            copy.transform.localScale = Vector3.Scale(transform.lossyScale, Vector3.one * smallBossScale);
-            copy.SetRoute(patrolPoints, loop);
-            if (!copy.TryGetComponent<SphereBossSkirmisher>(out _)) copy.gameObject.AddComponent<SphereBossSkirmisher>();
-            // An optional prefab can be inactive; the spawned copy must still become active.
-            copy.gameObject.SetActive(true);
-            copy.transform.SetParent(null, true);
-        }
-        finally
-        {
-            if (Application.isPlaying) Destroy(staging); else DestroyImmediate(staging);
-        }
+        if (pointIndex != 1 || rearCloudSpawned || !rearCloudAtSecondCheckpoint || dead) return;
+        rearCloud = SphereBossRearCloud.Create(this);
+        rearCloudSpawned = true;
     }
 
     public void HealthChanged(HealthChangedMessage message) { if (message.health <= 0) Die(); }
@@ -228,6 +205,7 @@ public sealed class SphereBossPatrol : MonoBehaviour
     {
         if (dead) return;
         dead = true; StopAgent();
+        if (rearCloud != null) rearCloud.Shutdown();
         if (agent != null) agent.enabled = false;
         foreach (Collider body in GetComponents<Collider>()) body.enabled = false;
         if (tentacles != null) tentacles.RetractAll();
