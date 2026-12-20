@@ -52,7 +52,9 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     private float angle, circleDirection, radiusVariation;
     private Vector3 lockedGoal;
     private bool hitApplied, warned;
-    private static SphereBossSkirmisher attackOwner;
+    internal sealed class AttackGroup { public SphereBossSkirmisher owner; }
+    private static readonly AttackGroup sceneAttackGroup = new AttackGroup();
+    private AttackGroup attackGroup = sceneAttackGroup;
 
     public State CurrentState { get; private set; } = State.Chasing;
     public bool NavigationBlocked { get; private set; }
@@ -72,6 +74,9 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         var tentacles = GetComponentInChildren<SurfaceClingingTentacles>();
         if (tentacles != null) tentacles.SetMotionSpeed(lungeSpeed);
         patrol.UseSkirmisherControl(); agent.enabled = false;
+        // A separate agent type prevents the older, overlapping humanoid meshes from
+        // offering shortcuts through walls or gaps narrower than this creature.
+        agent.agentTypeID = SmallBossNavigation.AgentTypeFor(gameObject.scene, agent.agentTypeID, BodyRadius);
         var body = GetComponent<Rigidbody>(); body.isKinematic = true; body.useGravity = false;
         path = new NavMeshPath();
         sensePath = new NavMeshPath();
@@ -81,6 +86,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     }
 
     private void Update() { Tick(Time.deltaTime); }
+    private float BodyRadius => shape != null ? shape.radius * Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.y), Mathf.Abs(transform.lossyScale.z)) : .5f;
 
     private void Tick(float deltaTime)
     {
@@ -105,7 +111,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         navRetry -= deltaTime;
         if (!AgentReady)
         {
-            if (attackOwner == this) { ReleaseAttack(); ChangeState(State.Chasing); attackTimer = 1f; }
+            if (attackGroup.owner == this) { ReleaseAttack(); ChangeState(State.Chasing); attackTimer = 1f; }
             if (navRetry > 0f) return;
             navRetry = 1f;
             if (!BindAgent()) return;
@@ -126,7 +132,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         if (!targetVisible)
         {
             ReleaseAttack(); CurrentState = State.Chasing; agent.speed = chaseSpeed;
-            if (repathTimer <= 0f) { repathTimer = repathInterval; SetGoal(lastKnownPosition); }
+            if (repathTimer <= 0f) { repathTimer = repathInterval; SetGoal(lastKnownPosition, true); }
             return;
         }
         Vector3 offset = TargetPoint - transform.position; offset.y = 0f;
@@ -162,7 +168,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         if (distance > circleRadius * 1.6f || Mathf.Abs(TargetPoint.y - transform.position.y) > 4f)
         {
             CurrentState = State.Chasing; agent.speed = chaseSpeed;
-            if (repathTimer <= 0f) { repathTimer = repathInterval; SetGoal(target.position); }
+            if (repathTimer <= 0f) { repathTimer = repathInterval; SetGoal(target.position, true); }
             return;
         }
 
@@ -206,12 +212,13 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         agent.enabled = false; transform.position = start.position;
         agent.updatePosition = true; agent.updateRotation = true; agent.baseOffset = 0f;
         agent.acceleration = 120f; agent.angularSpeed = 1080f; agent.autoBraking = false;
-        agent.stoppingDistance = 0.05f; agent.autoRepath = true;
+        agent.stoppingDistance = 0.15f; agent.autoRepath = true;
+        agent.obstacleAvoidanceType = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
         agent.avoidancePriority = Random.Range(25, 75);
         if (shape != null)
         {
             float scale = Mathf.Abs(transform.lossyScale.x);
-            agent.radius = Mathf.Max(0.15f, shape.radius * scale);
+            agent.radius = Mathf.Max(0.15f, BodyRadius);
             agent.height = Mathf.Max(agent.radius * 2f, 2.9f * scale);
         }
         agent.enabled = true;
@@ -222,6 +229,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
 
     private bool TryFindPath(Vector3 from, Vector3 desired)
     {
+        path.ClearCorners();
         return NavMesh.SamplePosition(from, out NavMeshHit start, navSampleRadius, Filter)
             && NavMesh.SamplePosition(desired, out NavMeshHit goal, navSampleRadius, Filter)
             && NavMesh.CalculatePath(start.position, goal.position, Filter, path)
@@ -257,10 +265,17 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         return length - Vector3.Distance(from.position, to.position) <= smallObstacleDetour;
     }
 
-    private bool SetGoal(Vector3 goal)
+    private bool SetGoal(Vector3 goal, bool approachBlockedGoal = false)
     {
-        if (!AgentReady || !TryFindPath(transform.position, goal)) { NavigationBlocked = true; return false; }
-        NavigationBlocked = false; agent.updateRotation = true; agent.isStopped = false;
+        if (!AgentReady) { NavigationBlocked = true; return false; }
+        bool complete = TryFindPath(transform.position, goal);
+        // An unreachable target is approached only along the reachable part of the
+        // mesh. Never keep running an old route into a wall, or teleport across it.
+        bool usefulPartial = approachBlockedGoal && path.status == NavMeshPathStatus.PathPartial
+            && path.corners.Length > 1 && Vector3.Distance(transform.position,path.corners[path.corners.Length-1]) > agent.stoppingDistance + .1f;
+        if (!complete && !usefulPartial)
+        { NavigationBlocked = true; StopMoving(); return false; }
+        NavigationBlocked = !complete; agent.updateRotation = true; agent.isStopped = false;
         return agent.SetPath(path);
     }
 
@@ -275,11 +290,13 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
 
     private bool AcquireAttack()
     {
-        if (attackOwner != null && attackOwner != this && attackOwner.isActiveAndEnabled && attackOwner.CurrentState != State.Dead) return false;
-        attackOwner = this; return true;
+        var owner = attackGroup.owner;
+        if (owner != null && owner != this && owner.isActiveAndEnabled && owner.CurrentState != State.Dead) return false;
+        attackGroup.owner = this; return true;
     }
 
-    private void ReleaseAttack() { if (attackOwner == this) attackOwner = null; }
+    private void ReleaseAttack() { if (attackGroup.owner == this) attackGroup.owner = null; }
+    internal void JoinAttackGroup(AttackGroup group) { ReleaseAttack(); attackGroup = group; }
     private void ChangeState(State state) { CurrentState = state; phaseTime = 0f; }
     private float NextAttackInterval() => minimumAttackInterval + Random.Range(0f, attackIntervalVariation);
 

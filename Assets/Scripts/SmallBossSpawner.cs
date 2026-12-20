@@ -13,6 +13,7 @@ public sealed class SmallBossSpawner : MonoBehaviour
     private Slot[] slots;
     private SphereBossPatrol boss;
     private Vector3 origin;
+    private readonly SphereBossSkirmisher.AttackGroup attackGroup = new SphereBossSkirmisher.AttackGroup();
     public int AliveCount { get; private set; }
     public Vector3 SpawnOrigin => origin;
 
@@ -28,9 +29,6 @@ public sealed class SmallBossSpawner : MonoBehaviour
     {
         if (roster == null || roster.Count == 0)
         { Debug.LogError("Small boss roster is missing or empty.", this); enabled = false; return; }
-        // Replace manually placed hunters with the timed group, without modifying saved scene objects.
-        foreach (var existing in Object.FindObjectsByType<SphereBossSkirmisher>(FindObjectsSortMode.None))
-            if (existing.gameObject.scene == gameObject.scene) existing.gameObject.SetActive(false);
     }
 
     private void Update() { Tick(Time.deltaTime); }
@@ -55,12 +53,36 @@ public sealed class SmallBossSpawner : MonoBehaviour
             float angle = i * Mathf.PI * 2f / slots.Length;
             Vector3 candidate = origin + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * spawnRadius;
             var agent = prefab.GetComponent<NavMeshAgent>();
-            var filter = new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask };
-            if (!NavMesh.SamplePosition(candidate, out NavMeshHit ground, 5f, filter)) { slot.remaining = 1f; continue; }
-            slot.member = Instantiate(prefab, ground.position, Quaternion.identity);
+            var filter = new NavMeshQueryFilter
+            {
+                agentTypeID = SmallBossNavigation.AgentTypeFor(gameObject.scene, agent.agentTypeID,
+                    prefab.GetComponent<SphereCollider>().radius * Mathf.Abs(prefab.transform.lossyScale.x)),
+                areaMask = agent.areaMask
+            };
+            if (!TryFindSpawnPosition(candidate, filter, out Vector3 ground)) { slot.remaining = 1f; continue; }
+            slot.member = Instantiate(prefab, ground, Quaternion.identity);
+            slot.member.JoinAttackGroup(attackGroup);
             slot.member.name = "Small Boss " + (i + 1);
             slot.occupied = true;
             AliveCount++;
         }
+    }
+
+    private static bool TryFindSpawnPosition(Vector3 candidate, NavMeshQueryFilter filter, out Vector3 position)
+    {
+        // The main boss can patrol in the air: spawn on a walkable surface below
+        // its original point, rather than looking for a floor at the boss's height.
+        float nearest = float.PositiveInfinity;
+        position = default;
+        foreach (var hit in Physics.RaycastAll(candidate + Vector3.up * 2f, Vector3.down, 2000f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.distance >= nearest || hit.normal.y < .65f
+                || hit.collider.GetComponentInParent<SphereBossPatrol>() != null
+                || (hit.rigidbody != null && !hit.rigidbody.isKinematic)) continue;
+            if (!NavMesh.SamplePosition(hit.point, out NavMeshHit floor, 3f, filter)) continue;
+            nearest = hit.distance;
+            position = floor.position;
+        }
+        return !float.IsPositiveInfinity(nearest);
     }
 }

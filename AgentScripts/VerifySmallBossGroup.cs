@@ -66,6 +66,12 @@ public static class VerifySmallBossGroup
         var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/SphereBoss/Surface Sphere Boss.prefab");
         var boss=UnityEngine.Object.Instantiate(prefab,origin,Quaternion.identity);var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
         var spawner=boss.GetComponent<SmallBossSpawner>();Call(spawner,"Awake");
+        var placed=UnityEngine.Object.Instantiate(roster.GetPrefab(1),origin+Vector3.forward*5f,Quaternion.identity);
+        Call(placed.GetComponent<SphereBossPatrol>(),"Awake");Call(placed,"Awake");
+        Vector3 placedPosition=placed.transform.position;
+        Call(spawner,"Start");
+        Require(placed.gameObject.activeSelf&&placed.transform.position==placedPosition,"Spawner disabled or moved a manually placed monster.");
+        Require((bool)Call(placed,"AcquireAttack"),"Placed monster cannot attack.");
         boss.transform.position+=Vector3.right*20f;
         Call(spawner,"Tick",59f);Require(spawner.AliveCount==0,"Minions spawned before one minute.");
         Call(spawner,"Tick",1.1f);Require(spawner.AliveCount==5,"First wave is not five creatures.");
@@ -77,6 +83,11 @@ public static class VerifySmallBossGroup
             Call(member.GetComponent<SphereBossPatrol>(),"Awake");Call(member,"Awake");
             Require(member.GetComponent<Health>().GetHealth()==500&&Vector3.Distance(member.transform.position,origin)<8f,"Wrong health or spawn location.");
         }
+        var groupMember=(SphereBossSkirmisher)slots.GetValue(0).GetType().GetField("member").GetValue(slots.GetValue(0));
+        Require((bool)Call(groupMember,"AcquireAttack"),"Spawned group shares attack scheduling with manually placed monsters.");
+        Call(groupMember,"ReleaseAttack");Call(placed,"ReleaseAttack");
+        placed.GetComponent<SphereBossPatrol>().HealthChanged(new HealthChangedMessage(0,500,500,500));
+        Call(spawner,"Tick",.1f);Require(spawner.AliveCount==5,"Death of an unrelated monster changed the managed population.");
         object first=slots.GetValue(0);var dead=(SphereBossSkirmisher)first.GetType().GetField("member").GetValue(first);
         dead.GetComponent<SphereBossPatrol>().HealthChanged(new HealthChangedMessage(0,500,500,500));
         Call(spawner,"Tick",.1f);Require(spawner.AliveCount==4,"Death did not free one slot.");

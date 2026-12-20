@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 95b1746e2e143df4a9a329ba1ab9bc38, type: 3}
+  m_Name: SmallBossNavigation
+  m_EditorClassIdentifier: Assembly-CSharp::SmallBossNavigation
+  scenePath: Assets/Scenes/bossfight 1.unity
+  sizes:
+  - navigation: {fileID: 23800000, guid: 57d6d0c24d6b3d74995a686e39e910c7, type: 2}
+    agentType: -1923039037
+    radius: 0.7
+  - navigation: {fileID: 23800000, guid: 11d9f10f2ee973345ab87bb058653a2b, type: 2}
+    agentType: -902729914
+    radius: 0.85
+  - navigation: {fileID: 23800000, guid: ba36ea5b1b7eb4d42a342ab1ad5592bc, type: 2}
+    agentType: -334000983
+    radius: 1.25
