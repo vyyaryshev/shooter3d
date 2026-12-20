@@ -81,12 +81,10 @@ public static class VerifySphereBoss
             for(int i=1;i<aroundWall.corners.Length;i++)detour+=Vector3.Distance(aroundWall.corners[i-1],aroundWall.corners[i]);
             Require(detour>Vector3.Distance(start.position,end.position)+2f,"Wall avoidance uses a straight line.");
 
-            var boss=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);boss.transform.position=start.position;
+            var boss=(GameObject)PrefabUtility.InstantiatePrefab(prefab,fixture);boss.transform.position=start.position;boss.transform.localScale=Vector3.one*5f;
             var patrol=boss.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
             patrol.SetRoute(new Transform[0]);
             Call(patrol,"Start");
-            var cloud=boss.GetComponentInChildren<SphereBossRearCloud>();
-            Require(cloud!=null,"Cloud did not appear immediately on startup without waypoints.");
             var first=new GameObject("First test point").transform;first.position=end.position;
             var second=new GameObject("Second test point").transform;second.position=start.position;
             patrol.SetRoute(new[]{first,second});
@@ -94,17 +92,13 @@ public static class VerifySphereBoss
             var rigidbody=boss.GetComponent<Rigidbody>();rigidbody.position=end.position;boss.transform.position=end.position;
             Call(patrol,"TickSpatial",.6f);
             Require(patrol.CurrentPoint==1,"Patrol did not advance to the next waypoint.");
-            Require(boss.GetComponentInChildren<SphereBossRearCloud>()==cloud,"First checkpoint replaced the startup cloud.");
             boss.transform.localScale=Vector3.one*5f;
             rigidbody.position=start.position;boss.transform.position=start.position;
             Call(patrol,"TickSpatial",.6f);
-            Require(boss.GetComponentInChildren<SphereBossRearCloud>()==cloud,"Second checkpoint replaced the startup cloud.");
             Require(fixture.GetRootGameObjects().Count(g=>g.GetComponent<SphereBossPatrol>()!=null)==1,"Checkpoint still spawns a small boss.");
             Physics.SyncTransforms();
-            CheckRearCloud(boss,cloud);
             Call(patrol,"Start");
             patrol.SetRoute(new[]{first,second});Call(patrol,"Start");
-            Require(boss.GetComponentsInChildren<SphereBossRearCloud>().Length==1,"Waypoint loop duplicated the cloud.");
             boss.transform.localScale=Vector3.one;
             patrol.SetRoute(new Transform[0]);agent.enabled=false;
             rigidbody.position=start.position;boss.transform.position=start.position;Physics.SyncTransforms();
@@ -144,7 +138,6 @@ public static class VerifySphereBoss
             patrol.HealthChanged(new HealthChangedMessage(0,1000,1000,1000));
             for(int i=0;i<60;i++)Call(tentacles,"Step",.04f);
             Require(patrol.IsDead && !agent.enabled && tentacles.AttachedCount==0,"Death did not stop movement and release grips.");
-            Require(!cloud.gameObject.activeSelf && !cloud.GetComponent<BoxCollider>().enabled,"Death left the cloud lethal.");
         }
         finally
         {
@@ -153,7 +146,7 @@ public static class VerifySphereBoss
             if(data!=null)UnityEngine.Object.DestroyImmediate(data);
         }
         Require(original.isDirty==wasDirty,"Verification changed the original scene dirty state.");
-        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; hunter variants at scales 0.59/1.11/5 never emit clouds; main boss immediate startup rear cloud without waypoints: black prewarmed particles, scale-5 rear coverage, follows turns, lethal player contact/front safe, no enemy damage or duplicate cloud, death shutdown; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
+        return "PASS: angular pupil-free eyes/no mouth; "+routes+" assigned waypoints; small hunters start with 500 HP at scales 0.59/1.11/5; skirmisher wall detour, strike occlusion/reach and exclusive attack slot; 3D step/collision checks and waypoint advance; ground NavMesh wall detour="+detour
             +"; 30 tendrils, held="+attached+" (floor="+floors+", wall="+walls+", ceiling="+ceilings+"); fixed/moving anchors, trajectory lag, curved return, 9 living rear growths; all 30 grip open uneven Terrain at scales 1 and 5 with majority held on average; distant-terrain rejection, circular sections and death pass. No Play Mode.";
     }
 
@@ -167,49 +160,11 @@ public static class VerifySphereBoss
                 small.transform.position=origin;small.transform.localScale=Vector3.one*scale;
                 var patrol=small.GetComponent<SphereBossPatrol>();Call(patrol,"Awake");
                 var hunter=small.AddComponent<SphereBossSkirmisher>();Call(hunter,"Awake");
+                Require(small.GetComponent<Health>().GetHealth()==500 && small.GetComponent<Health>().GetMaxHealth()==500,"Small hunter did not start with 500 HP.");
                 if(scale==5f)hunter.enabled=false;
                 Call(patrol,"Start");Call(patrol,"Start");
-                Require(small.GetComponentInChildren<SphereBossRearCloud>(true)==null,"Hunter variant emits a cloud at scale "+scale);
             }
             finally { UnityEngine.Object.DestroyImmediate(small); }
-        }
-    }
-
-    private static void CheckRearCloud(GameObject boss,SphereBossRearCloud cloud)
-    {
-        var smoke=cloud.GetComponent<ParticleSystem>();var box=cloud.GetComponent<BoxCollider>();
-        var shader=smoke.GetComponent<ParticleSystemRenderer>().sharedMaterial.shader;
-        Require(smoke.particleCount>100 && smoke.main.simulationSpace==ParticleSystemSimulationSpace.Local,"Cloud is empty or leaves a detached particle trail.");
-        Require(shader!=null && shader.name=="Shooter3D/Black Rear Cloud" && shader.isSupported && !ShaderUtil.ShaderHasError(shader),"Black cloud shader cannot render.");
-        Require(smoke.main.startColor.color.r<.01f && box.isTrigger,"Cloud is not black or its lethal collider is solid.");
-        Require(box.bounds.size.x>20f && box.bounds.size.y>20f,"Cloud does not cover the rear of a scale-5 boss.");
-        Vector3 originalPosition=boss.transform.position;Quaternion originalRotation=boss.transform.rotation;
-        boss.transform.SetPositionAndRotation(originalPosition+new Vector3(3,0,2),Quaternion.Euler(0,90,0));Physics.SyncTransforms();
-        Vector3 bodyCenter=boss.transform.TransformPoint(boss.GetComponent<SphereCollider>().center);
-        Require(cloud.transform.parent==boss.transform && Vector3.Dot(cloud.transform.position-bodyCenter,boss.transform.forward)<-5f,"Cloud fails to follow a moving/turning boss from behind.");
-        var victim=new GameObject("Rear cloud test player");victim.tag="Player";
-        var legacy=victim.AddComponent<PlayerHealth>();
-        var hitbox=new GameObject("Untagged child hitbox");hitbox.transform.SetParent(victim.transform,false);hitbox.AddComponent<CapsuleCollider>();
-        var enemy=GameObject.CreatePrimitive(PrimitiveType.Capsule);var enemyHP=enemy.AddComponent<PlayerHealth>();enemyHP.currentHP=100;
-        try
-        {
-            enemy.transform.position=cloud.transform.position;
-            legacy.currentHP=100;victim.transform.position=bodyCenter+boss.transform.forward*12f;
-            Physics.SyncTransforms();Call(cloud,"FixedUpdate");
-            Require(legacy.currentHP==100,"Cloud kills a player standing in front of the boss.");
-            Vector3 ground=cloud.transform.position;ground.y=boss.transform.position.y+1f;
-            Vector3[] rearPositions={cloud.transform.position,ground,cloud.transform.TransformPoint(Vector3.right*box.size.x*.4f)};
-            foreach(Vector3 point in rearPositions)
-            {
-                legacy.currentHP=100;victim.transform.position=point;Physics.SyncTransforms();Call(cloud,"FixedUpdate");
-                Require(legacy.currentHP==0,"Cloud does not kill at its rear center, ground or wide flank.");
-            }
-            Require(enemyHP.currentHP==100 && boss.GetComponent<Health>().GetHealth()>0,"Cloud damages non-player creatures.");
-        }
-        finally
-        {
-            UnityEngine.Object.DestroyImmediate(victim);UnityEngine.Object.DestroyImmediate(enemy);
-            boss.transform.SetPositionAndRotation(originalPosition,originalRotation);Physics.SyncTransforms();
         }
     }
 

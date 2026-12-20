@@ -33,6 +33,12 @@ public class Health : MonoBehaviour
         return maxHealth;
     }
 
+    // Spawn setup happens before Start broadcasts the initial HealthChanged message.
+    public void SetStartingHealth(double value)
+    {
+        health = maxHealth = System.Math.Max(1d, value);
+    }
+
     private void Start()
     {
         this.Change(0);

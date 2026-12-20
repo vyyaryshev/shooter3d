@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8824be54f5229c74f89b36ae4601bf8a, type: 3}
+  m_Name: SmallBossRoster
+  m_EditorClassIdentifier: Assembly-CSharp::SmallBossRoster
+  prefabs:
+  - {fileID: 4632246407710156860, guid: 993e5bed7b6af2444ae7cc43b684560e, type: 3}
+  - {fileID: 8115561953907551598, guid: ed1d56088958755419f23129f2f98062, type: 3}
+  - {fileID: 4718347777369149666, guid: 2a94a1cc1aba4c44ba4464321ed5b7ab, type: 3}

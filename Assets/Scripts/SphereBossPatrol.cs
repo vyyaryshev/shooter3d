@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.AI;
-using UnityEngine.Serialization;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
@@ -17,11 +16,6 @@ public sealed class SphereBossPatrol : MonoBehaviour
     [SerializeField, Min(0.2f)] private float sampleRadius = 3f;
     [SerializeField, Min(0.1f)] private float retryInterval = 1f;
 
-    [Header("Lethal rear cloud")]
-    [Tooltip("Create a black particle cloud behind the boss immediately when it starts.")]
-    [FormerlySerializedAs("rearCloudAtSecondCheckpoint")]
-    [SerializeField] private bool rearCloudEnabled = true;
-
     private NavMeshAgent agent;
     private Rigidbody body;
     private SphereCollider bodyShape;
@@ -32,8 +26,6 @@ public sealed class SphereBossPatrol : MonoBehaviour
     private NavMeshPath path;
     private float waitRemaining, retryRemaining;
     private bool dead, travelling, finished, warned;
-    private bool rearCloudSpawned;
-    private SphereBossRearCloud rearCloud;
     private bool externalControl;
     public int CurrentPoint { get; private set; }
     public bool IsDead => dead;
@@ -51,11 +43,12 @@ public sealed class SphereBossPatrol : MonoBehaviour
         tentacles = GetComponentInChildren<SurfaceClingingTentacles>(); motion = GetComponent<SphereBossMotion>();
         agent.speed = speed; agent.autoBraking = true; agent.autoRepath = true;
         agent.stoppingDistance = arrivalDistance * 0.5f;
+        if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SmallBossSpawner>(out _))
+            gameObject.AddComponent<SmallBossSpawner>();
     }
 
     private void Start()
     {
-        CreateRearCloud();
         if (!externalControl && movementMode == MovementMode.NavMesh) TryStartLeg();
     }
     private void Update() { if (!externalControl && movementMode == MovementMode.NavMesh) Tick(Time.deltaTime); }
@@ -197,21 +190,11 @@ public sealed class SphereBossPatrol : MonoBehaviour
         if (agent != null) StopAgent();
     }
 
-    private void CreateRearCloud()
-    {
-        if (rearCloudSpawned || !rearCloudEnabled || dead || health.GetHealth() <= 0) return;
-        // Hunter variants share this controller for health/death, but never emit the main boss cloud.
-        if (TryGetComponent<SphereBossSkirmisher>(out _)) return;
-        rearCloud = SphereBossRearCloud.Create(this);
-        rearCloudSpawned = true;
-    }
-
     public void HealthChanged(HealthChangedMessage message) { if (message.health <= 0) Die(); }
     private void Die()
     {
         if (dead) return;
         dead = true; StopAgent();
-        if (rearCloud != null) rearCloud.Shutdown();
         if (agent != null) agent.enabled = false;
         foreach (Collider body in GetComponents<Collider>()) body.enabled = false;
         if (tentacles != null) tentacles.RetractAll();

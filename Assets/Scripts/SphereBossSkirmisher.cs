@@ -6,10 +6,19 @@ using UnityEngine.AI;
 [RequireComponent(typeof(SphereBossPatrol))]
 public sealed class SphereBossSkirmisher : MonoBehaviour
 {
-    public enum State { Chasing, Circling, Windup, Lunging, Retreating, Dead }
+    public enum State { Chasing, Circling, Windup, Lunging, Retreating, Dead, Idle }
 
     [Header("Player")]
     [SerializeField] private Transform target;
+    [Header("Spawn health")]
+    [SerializeField, Min(1f)] private float startingHealth = 500f;
+    [Header("Sight around small obstacles")]
+    [SerializeField, Min(1f)] private float sightRange = 45f;
+    [SerializeField, Min(1f)] private float occludedSightRange = 12f;
+    [SerializeField, Min(0f)] private float smallObstacleDetour = 4f;
+    [SerializeField, Min(0.05f)] private float perceptionInterval = 0.2f;
+    [SerializeField, Min(0f)] private float memoryDuration = 1.5f;
+    [SerializeField] private LayerMask sightMask = ~0;
     [Header("Fast movement")]
     [SerializeField, Min(1f)] private float chaseSpeed = 15f;
     [SerializeField, Min(1f)] private float circleSpeed = 19f;
@@ -33,6 +42,11 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     private PlayerHealth legacyHealth;
     private Collider targetCollider;
     private NavMeshPath path;
+    private NavMeshPath sensePath;
+    private readonly Vector3[] senseCorners = new Vector3[32];
+    private float senseTimer, memoryRemaining;
+    private bool alerted, targetVisible;
+    private Vector3 lastKnownPosition;
     private readonly RaycastHit[] hits = new RaycastHit[24];
     private float targetRetry, navRetry, repathTimer, phaseTime, attackTimer, turnTimer;
     private float angle, circleDirection, radiusVariation;
@@ -42,6 +56,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
 
     public State CurrentState { get; private set; } = State.Chasing;
     public bool NavigationBlocked { get; private set; }
+    public bool IsDead => CurrentState == State.Dead || (patrol != null && patrol.IsDead) || (health != null && health.GetHealth() <= 0);
     private bool AgentReady => agent != null && agent.enabled && agent.isOnNavMesh;
     private bool TargetAlive => target != null && target.gameObject.activeInHierarchy
         && (targetHealth == null || targetHealth.GetHealth() > 0)
@@ -53,11 +68,13 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     {
         patrol = GetComponent<SphereBossPatrol>(); agent = GetComponent<NavMeshAgent>();
         health = GetComponent<Health>(); TryGetComponent(out shape);
+        health.SetStartingHealth(startingHealth);
         var tentacles = GetComponentInChildren<SurfaceClingingTentacles>();
         if (tentacles != null) tentacles.SetMotionSpeed(lungeSpeed);
         patrol.UseSkirmisherControl(); agent.enabled = false;
         var body = GetComponent<Rigidbody>(); body.isKinematic = true; body.useGravity = false;
         path = new NavMeshPath();
+        sensePath = new NavMeshPath();
         angle = Random.Range(0f, Mathf.PI * 2f); circleDirection = Random.value < 0.5f ? -1f : 1f;
         radiusVariation = Random.Range(0.85f, 1.15f); turnTimer = Random.Range(0.5f, 1.2f);
         attackTimer = NextAttackInterval(); CacheTarget(target);
@@ -85,7 +102,6 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
             }
             if (!TargetAlive) return;
         }
-        // Awareness intentionally has no distance or line-of-sight limit. Paths still obey walls.
         navRetry -= deltaTime;
         if (!AgentReady)
         {
@@ -95,6 +111,24 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
             if (!BindAgent()) return;
         }
         attackTimer -= deltaTime; repathTimer -= deltaTime; phaseTime += deltaTime;
+        senseTimer -= deltaTime;
+        if (senseTimer <= 0f)
+        {
+            senseTimer = perceptionInterval;
+            targetVisible = CanSenseTarget();
+            if (targetVisible) { alerted = true; memoryRemaining = memoryDuration; lastKnownPosition = target.position; }
+        }
+        if (!targetVisible) memoryRemaining -= deltaTime;
+        if (!alerted || (!targetVisible && memoryRemaining <= 0f))
+        {
+            ReleaseAttack(); CurrentState = State.Idle; StopMoving(); return;
+        }
+        if (!targetVisible)
+        {
+            ReleaseAttack(); CurrentState = State.Chasing; agent.speed = chaseSpeed;
+            if (repathTimer <= 0f) { repathTimer = repathInterval; SetGoal(lastKnownPosition); }
+            return;
+        }
         Vector3 offset = TargetPoint - transform.position; offset.y = 0f;
         float distance = offset.magnitude;
 
@@ -194,6 +228,35 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
             && path.status == NavMeshPathStatus.PathComplete;
     }
 
+    private bool CanSenseTarget()
+    {
+        if (!TargetAlive || Vector3.Distance(transform.position, target.position) > sightRange) return false;
+        Vector3 eye = shape != null ? transform.TransformPoint(shape.center) : transform.position + Vector3.up;
+        Vector3 direction = TargetPoint - eye;
+        bool blocked = false;
+        int count = Physics.RaycastNonAlloc(eye, direction.normalized, hits, direction.magnitude, sightMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            Transform part = hits[i].transform;
+            if (part.IsChildOf(transform) || part.IsChildOf(target) || target.IsChildOf(part)) continue;
+            blocked = true; break;
+        }
+        if (!blocked) return true;
+        float straight = Vector3.Distance(transform.position, target.position);
+        if (straight > occludedSightRange) return false;
+        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit from, navSampleRadius, Filter)
+            || !NavMesh.SamplePosition(target.position, out NavMeshHit to, navSampleRadius, Filter)
+            || !NavMesh.CalculatePath(from.position, to.position, Filter, sensePath)
+            || sensePath.status != NavMeshPathStatus.PathComplete) return false;
+        int corners = sensePath.GetCornersNonAlloc(senseCorners);
+        // A short detour can carry awareness around a pillar. A long maze route cannot.
+        // A straight NavMesh path through a blocking collider indicates stale navigation, not sight.
+        if (corners < 3 || corners >= senseCorners.Length) return false;
+        float length = 0f;
+        for (int i = 1; i < corners; i++) length += Vector3.Distance(senseCorners[i-1], senseCorners[i]);
+        return length - Vector3.Distance(from.position, to.position) <= smallObstacleDetour;
+    }
+
     private bool SetGoal(Vector3 goal)
     {
         if (!AgentReady || !TryFindPath(transform.position, goal)) { NavigationBlocked = true; return false; }
@@ -263,6 +326,7 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     public void SetTarget(Transform value)
     {
         ReleaseAttack(); CacheTarget(value); ChangeState(State.Chasing); repathTimer = 0f;
+        alerted = targetVisible = false; memoryRemaining = senseTimer = 0f;
     }
     private void OnDisable() { ReleaseAttack(); StopMoving(); }
     private void OnDestroy() { ReleaseAttack(); }
