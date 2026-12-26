@@ -7,7 +7,7 @@ using UnityEngine;
 public sealed class SphereBossGrabAttack : MonoBehaviour
 {
     public enum Phase { Ready, Reaching, Pulling }
-    [SerializeField, Min(.1f)] private float grabDistance = 2f;
+    [SerializeField, Min(.1f)] private float grabDistance = 3f;
     [SerializeField, Min(.05f)] private float reachTime = .22f;
     [SerializeField, Min(.5f)] private float pullSpeed = 9f;
     [SerializeField, Min(.2f)] private float maximumPullTime = 2f;
