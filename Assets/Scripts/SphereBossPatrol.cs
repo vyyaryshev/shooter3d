@@ -45,6 +45,8 @@ public sealed class SphereBossPatrol : MonoBehaviour
         agent.stoppingDistance = arrivalDistance * 0.5f;
         if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SmallBossSpawner>(out _))
             gameObject.AddComponent<SmallBossSpawner>();
+        if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SphereBossGrabAttack>(out _))
+            gameObject.AddComponent<SphereBossGrabAttack>();
     }
 
     private void Start()
