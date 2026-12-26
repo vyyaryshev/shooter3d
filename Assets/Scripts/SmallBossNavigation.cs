@@ -15,7 +15,21 @@ public sealed class SmallBossNavigation : ScriptableObject
         public float radius;
     }
     [SerializeField] private SizeClass[] sizes;
+    [System.Serializable]
+    private struct RockEntrance { public Vector3 hidingPosition, exitPosition; public float bodyRadius; }
+    [SerializeField] private RockEntrance[] entrances;
     private static readonly Dictionary<int, List<NavMeshDataInstance>> loaded = new Dictionary<int, List<NavMeshDataInstance>>();
+
+    public static bool TryGetRockExit(Scene scene, Vector3 origin, float bodyRadius, out Vector3 exit)
+    {
+        exit = default;
+        var configuration = Resources.Load<SmallBossNavigation>("SphereBoss/SmallBossNavigation");
+        if (configuration == null || configuration.scenePath != scene.path || configuration.entrances == null) return false;
+        foreach (var entrance in configuration.entrances)
+            if ((origin-entrance.hidingPosition).sqrMagnitude <= .25f && Mathf.Abs(bodyRadius-entrance.bodyRadius) <= .05f)
+            { exit = entrance.exitPosition; return true; }
+        return false;
+    }
 
     public static int AgentTypeFor(Scene scene, int fallback, float bodyRadius)
     {

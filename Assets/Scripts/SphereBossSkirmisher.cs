@@ -6,7 +6,7 @@ using UnityEngine.AI;
 [RequireComponent(typeof(SphereBossPatrol))]
 public sealed class SphereBossSkirmisher : MonoBehaviour
 {
-    public enum State { Chasing, Circling, Windup, Lunging, Retreating, Dead, Idle }
+    public enum State { Chasing, Circling, Windup, Lunging, Retreating, Dead, Idle, Emerging }
 
     [Header("Player")]
     [SerializeField] private Transform target;
@@ -19,6 +19,10 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     [SerializeField, Min(0.05f)] private float perceptionInterval = 0.2f;
     [SerializeField, Min(0f)] private float memoryDuration = 1.5f;
     [SerializeField] private LayerMask sightMask = ~0;
+    [Header("Rock entrance (optional exit override)")]
+    [SerializeField] private Transform rockExitPoint;
+    [SerializeField, Min(1f)] private float rockDetectionRange = 30f;
+    [SerializeField, Min(.1f)] private float rockExitSpeed = 8f;
     [Header("Fast movement")]
     [SerializeField, Min(1f)] private float chaseSpeed = 15f;
     [SerializeField, Min(1f)] private float circleSpeed = 19f;
@@ -39,6 +43,9 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     private SphereBossPatrol patrol;
     private SphereCollider shape;
     private Health health, targetHealth;
+    private Rigidbody body;
+    private bool waitingInRock, leavingRock, exitColliderEnabled;
+    private Vector3 rockExit;
     private PlayerHealth legacyHealth;
     private Collider targetCollider;
     private NavMeshPath path;
@@ -77,15 +84,17 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
         // A separate agent type prevents the older, overlapping humanoid meshes from
         // offering shortcuts through walls or gaps narrower than this creature.
         agent.agentTypeID = SmallBossNavigation.AgentTypeFor(gameObject.scene, agent.agentTypeID, BodyRadius);
-        var body = GetComponent<Rigidbody>(); body.isKinematic = true; body.useGravity = false;
+        body = GetComponent<Rigidbody>(); body.isKinematic = true; body.useGravity = false;
         path = new NavMeshPath();
         sensePath = new NavMeshPath();
         angle = Random.Range(0f, Mathf.PI * 2f); circleDirection = Random.value < 0.5f ? -1f : 1f;
         radiusVariation = Random.Range(0.85f, 1.15f); turnTimer = Random.Range(0.5f, 1.2f);
         attackTimer = NextAttackInterval(); CacheTarget(target);
+        ConfigureRockEntrance();
     }
 
     private void Update() { Tick(Time.deltaTime); }
+    private void FixedUpdate() { if (leavingRock) StepRockExit(Time.fixedDeltaTime); }
     private float BodyRadius => shape != null ? shape.radius * Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.y), Mathf.Abs(transform.lossyScale.z)) : .5f;
 
     private void Tick(float deltaTime)
@@ -108,6 +117,24 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
             }
             if (!TargetAlive) return;
         }
+        if (waitingInRock)
+        {
+            CurrentState = State.Idle;
+            senseTimer -= deltaTime;
+            if (senseTimer <= 0f)
+            {
+                senseTimer = perceptionInterval;
+                if (CanSenseFrom(rockExit,rockDetectionRange))
+                {
+                    waitingInRock = false; leavingRock = true; CurrentState = State.Emerging;
+                    exitColliderEnabled = shape != null && shape.enabled;
+                    if (shape != null) shape.enabled = false;
+                    alerted = true; lastKnownPosition = target.position; memoryRemaining = memoryDuration;
+                }
+            }
+            return;
+        }
+        if (leavingRock) return;
         navRetry -= deltaTime;
         if (!AgentReady)
         {
@@ -238,11 +265,17 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
 
     private bool CanSenseTarget()
     {
-        if (!TargetAlive || Vector3.Distance(transform.position, target.position) > sightRange) return false;
-        Vector3 eye = shape != null ? transform.TransformPoint(shape.center) : transform.position + Vector3.up;
+        return CanSenseFrom(transform.position,sightRange);
+    }
+
+    private bool CanSenseFrom(Vector3 origin, float range)
+    {
+        if (!TargetAlive || Vector3.Distance(origin, target.position) > range) return false;
+        Vector3 eye = origin + (shape != null ? transform.TransformVector(shape.center) : Vector3.up);
         Vector3 direction = TargetPoint - eye;
         bool blocked = false;
         int count = Physics.RaycastNonAlloc(eye, direction.normalized, hits, direction.magnitude, sightMask, QueryTriggerInteraction.Ignore);
+        if (count == hits.Length) return false;
         for (int i = 0; i < count; i++)
         {
             Transform part = hits[i].transform;
@@ -250,9 +283,9 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
             blocked = true; break;
         }
         if (!blocked) return true;
-        float straight = Vector3.Distance(transform.position, target.position);
+        float straight = Vector3.Distance(origin, target.position);
         if (straight > occludedSightRange) return false;
-        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit from, navSampleRadius, Filter)
+        if (!NavMesh.SamplePosition(origin, out NavMeshHit from, navSampleRadius, Filter)
             || !NavMesh.SamplePosition(target.position, out NavMeshHit to, navSampleRadius, Filter)
             || !NavMesh.CalculatePath(from.position, to.position, Filter, sensePath)
             || sensePath.status != NavMeshPathStatus.PathComplete) return false;
@@ -296,7 +329,49 @@ public sealed class SphereBossSkirmisher : MonoBehaviour
     }
 
     private void ReleaseAttack() { if (attackGroup.owner == this) attackGroup.owner = null; }
-    internal void JoinAttackGroup(AttackGroup group) { ReleaseAttack(); attackGroup = group; }
+    internal void JoinAttackGroup(AttackGroup group)
+    {
+        ReleaseAttack(); attackGroup = group;
+        waitingInRock = false;
+        if (leavingRock && shape != null && !IsDead) shape.enabled = exitColliderEnabled;
+        leavingRock = false;
+    }
+
+    private void ConfigureRockEntrance()
+    {
+        bool found;
+        if (rockExitPoint != null)
+        {
+            found = NavMesh.SamplePosition(rockExitPoint.position,out NavMeshHit exit,navSampleRadius,Filter);
+            rockExit = exit.position;
+            if (!found) Debug.LogWarning("Rock Exit Point needs a walkable NavMesh for this creature size.",this);
+        }
+        else found = SmallBossNavigation.TryGetRockExit(gameObject.scene,transform.position,BodyRadius,out rockExit);
+        if (!found) return;
+        waitingInRock = true; leavingRock = false; sightRange = rockDetectionRange; CurrentState = State.Idle;
+    }
+
+    private void StepRockExit(float deltaTime)
+    {
+        if (IsDead) { leavingRock = false; return; }
+        Vector3 next = Vector3.MoveTowards(body.position,rockExit,rockExitSpeed*deltaTime);
+        // This one-time authored emergence can traverse the hiding rock. Normal
+        // navigation and world collision take over at the validated exit point.
+        if ((next-rockExit).sqrMagnitude > .0001f) { body.MovePosition(next); return; }
+        body.position = rockExit; leavingRock = false;
+        if (shape != null) shape.enabled = exitColliderEnabled;
+        CurrentState = State.Chasing; senseTimer = navRetry = repathTimer = 0f;
+    }
+
+    private void OnDrawGizmosSelected()
+    {
+        Vector3 exit;
+        if (rockExitPoint != null) exit = rockExitPoint.position;
+        else if (!TryGetComponent<SphereCollider>(out var collider)
+            || !SmallBossNavigation.TryGetRockExit(gameObject.scene,transform.position,
+                collider.radius*Mathf.Abs(transform.lossyScale.x),out exit)) return;
+        Gizmos.color = Color.yellow; Gizmos.DrawLine(transform.position,exit); Gizmos.DrawWireSphere(exit,.4f);
+    }
     private void ChangeState(State state) { CurrentState = state; phaseTime = 0f; }
     private float NextAttackInterval() => minimumAttackInterval + Random.Range(0f, attackIntervalVariation);
 

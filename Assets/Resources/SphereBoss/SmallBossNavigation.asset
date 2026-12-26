@@ -23,3 +23,25 @@ MonoBehaviour:
   - navigation: {fileID: 23800000, guid: ba36ea5b1b7eb4d42a342ab1ad5592bc, type: 2}
     agentType: -334000983
     radius: 1.25
+  entrances:
+  - hidingPosition: {x: 121.40562, y: 0.000005722046, z: 98.73464}
+    exitPosition: {x: 121.40562, y: 0.032200336, z: 101.73464}
+    bodyRadius: 1.1988001
+  - hidingPosition: {x: 141.7, y: 7.274765, z: 87.4}
+    exitPosition: {x: 141.7, y: 0.032200336, z: 89.200005}
+    bodyRadius: 1.1988001
+  - hidingPosition: {x: 166.56427, y: 11.652823, z: 125.60305}
+    exitPosition: {x: 167.3, y: 0.032200336, z: 119.799995}
+    bodyRadius: 1.1988001
+  - hidingPosition: {x: 154.66147, y: 12.559826, z: 120.136024}
+    exitPosition: {x: 160.8, y: 14.482201, z: 124.50001}
+    bodyRadius: 0.6372
+  - hidingPosition: {x: 166.71182, y: 13.794863, z: 78.36223}
+    exitPosition: {x: 160.8, y: 1.3322005, z: 80.8}
+    bodyRadius: 0.6372
+  - hidingPosition: {x: 107.038506, y: 2.5878887, z: 103.017044}
+    exitPosition: {x: 108.1, y: 0.032200336, z: 103.017044}
+    bodyRadius: 0.6372
+  - hidingPosition: {x: 113.795746, y: 8.853725, z: 101.63877}
+    exitPosition: {x: 110.6, y: 0.032200336, z: 102.4}
+    bodyRadius: 0.6372
