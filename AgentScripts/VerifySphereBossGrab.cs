@@ -31,9 +31,9 @@ public static class VerifySphereBossGrab
             foreach(float scale in new[]{1f,5f})
             {
                 boss.transform.localScale=Vector3.one*scale;Physics.SyncTransforms();
-                player.transform.position=shape.bounds.center+Vector3.right*(shape.radius*scale+.5f+3.1f);Physics.SyncTransforms();
-                Require(!(bool)Call(grab,"CanGrab"),"Grab range is larger than three metres from the scaled body.");
-                player.transform.position=shape.bounds.center+Vector3.right*(shape.radius*scale+.5f+2.9f);Physics.SyncTransforms();
+                player.transform.position=shape.bounds.center+Vector3.right*(shape.radius*scale+.5f+4.1f);Physics.SyncTransforms();
+                Require(!(bool)Call(grab,"CanGrab"),"Grab range is larger than four metres from the scaled body.");
+                player.transform.position=shape.bounds.center+Vector3.right*(shape.radius*scale+.5f+3.9f);Physics.SyncTransforms();
                 Require((bool)Call(grab,"CanGrab"),"Grab range was measured from root instead of scaled model surface.");
             }
             var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);wall.name="Grab occluder";
@@ -68,6 +68,6 @@ public static class VerifySphereBossGrab
         }
         finally{SceneManager.SetActiveScene(original);EditorSceneManager.CloseScene(fixture,true);}
         Require(original.isDirty==dirty,"Verification changed the user scene.");
-        return "PASS: automatic large-boss-only attachment; three-metre surface range at scales 1/5; no grab through walls; visible round tentacle; pull before death; bounded inward steps; zero HP even from 10000; blocked/dead boss restores living player controls, gravity and constraints; dead player stays disabled. No Play Mode.";
+        return "PASS: automatic large-boss-only attachment; four-metre surface range at scales 1/5; no grab through walls; visible round tentacle; pull before death; bounded inward steps; zero HP even from 10000; blocked/dead boss restores living player controls, gravity and constraints; dead player stays disabled. No Play Mode.";
     }
 }
