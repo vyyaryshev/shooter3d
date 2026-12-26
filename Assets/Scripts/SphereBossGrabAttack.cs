@@ -31,6 +31,8 @@ public sealed class SphereBossGrabAttack : MonoBehaviour
     private readonly Vector3[] centers = new Vector3[25];
     public Phase CurrentPhase { get; private set; }
     public bool IsGrabbing => captured;
+    public event System.Action GrabStarted;
+    public event System.Action PullStarted;
 
     private void Awake()
     {
@@ -72,7 +74,7 @@ public sealed class SphereBossGrabAttack : MonoBehaviour
         if (!HasClearLine() || phaseTime > reachTime + maximumPullTime) { Release(); return; }
         if (CurrentPhase == Phase.Reaching)
         {
-            if (phaseTime >= reachTime) CurrentPhase = Phase.Pulling;
+            if (phaseTime >= reachTime) { CurrentPhase = Phase.Pulling; PullStarted?.Invoke(); }
             return;
         }
         if (SurfaceGap() <= killDistance)
@@ -112,6 +114,7 @@ public sealed class SphereBossGrabAttack : MonoBehaviour
         playerBody.isKinematic = true; playerBody.useGravity = false;
         playerBody.constraints = RigidbodyConstraints.FreezeRotation;
         EnsureVisual(); tubeRenderer.enabled = true;
+        GrabStarted?.Invoke();
     }
 
     private Vector3 PlanPullStep(float deltaTime)

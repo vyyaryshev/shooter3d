@@ -47,6 +47,8 @@ public sealed class SphereBossPatrol : MonoBehaviour
             gameObject.AddComponent<SmallBossSpawner>();
         if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SphereBossGrabAttack>(out _))
             gameObject.AddComponent<SphereBossGrabAttack>();
+        if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SphereBossSoundController>(out _))
+            gameObject.AddComponent<SphereBossSoundController>();
     }
 
     private void Start()
