@@ -30,6 +30,13 @@ public sealed class SphereBossPatrol : MonoBehaviour
     public int CurrentPoint { get; private set; }
     public bool IsDead => dead;
     public bool RouteBlocked { get; private set; }
+    public int RoutePointCount => patrolPoints != null ? patrolPoints.Length : 0;
+    public bool TryGetRoutePoint(int index,out Vector3 position)
+    {
+        position=default;
+        if (patrolPoints==null || index<0 || index>=patrolPoints.Length || patrolPoints[index]==null) return false;
+        position=patrolPoints[index].position; return true;
+    }
 
     private NavMeshQueryFilter Filter => new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask };
 
@@ -49,6 +56,8 @@ public sealed class SphereBossPatrol : MonoBehaviour
             gameObject.AddComponent<SphereBossGrabAttack>();
         if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SphereBossSoundController>(out _))
             gameObject.AddComponent<SphereBossSoundController>();
+        if (!TryGetComponent<SphereBossSkirmisher>(out _) && !TryGetComponent<SphereBossAreaAttack>(out _))
+            gameObject.AddComponent<SphereBossAreaAttack>();
     }
 
     private void Start()
