@@ -8,12 +8,17 @@ public sealed class SphereBossSoundController : MonoBehaviour
     [SerializeField, Min(.01f)] private float movingSpeedThreshold = .1f;
     [SerializeField, Min(.02f)] private float movementFadeTime = .15f;
     [SerializeField, Min(.05f)] private float damageInterval = .3f;
+    [Header("Random roars after the intro")]
+    [SerializeField, Min(0f)] private float minimumRoarInterval = 0f;
+    [SerializeField, Min(0f)] private float maximumRoarInterval = 30f;
     private SphereBossPatrol boss;
     private SphereBossGrabAttack grab;
     private AudioSource movementSource, actionSource;
     private Vector3 previousPosition;
     private float movementHold, damageRemaining;
     private bool dead, connected;
+    private bool randomRoarsStarted;
+    private float roarDelayRemaining, roarPlaybackRemaining;
 
     private void Awake()
     {
@@ -38,7 +43,14 @@ public sealed class SphereBossSoundController : MonoBehaviour
         return source;
     }
     private void OnEnable() { ConnectGrab(); previousPosition=transform.position; }
-    private void Start() { ConnectGrab(); }
+    private void Start()
+    {
+        ConnectGrab();
+        // A boss enabled after the intro still receives the scene's completion state.
+        foreach (var root in gameObject.scene.GetRootGameObjects())
+            foreach (var music in root.GetComponentsInChildren<BossFightMusicController>(true))
+                if (music.CutsceneFinished) { OnCutsceneFinished(); return; }
+    }
     private void ConnectGrab()
     {
         if (connected || !enabled || profile == null) return;
@@ -52,6 +64,7 @@ public sealed class SphereBossSoundController : MonoBehaviour
         damageRemaining = Mathf.Max(0f,damageRemaining-deltaTime);
         if (boss.IsDead) { PlayDeath(); return; }
         if (dead) return;
+        TickRandomRoars(deltaTime);
         float speed=Vector3.Distance(transform.position,previousPosition)/Mathf.Max(.0001f,deltaTime);
         previousPosition=transform.position;
         if (speed>=movingSpeedThreshold) movementHold=.2f; else movementHold=Mathf.Max(0f,movementHold-deltaTime);
@@ -64,7 +77,35 @@ public sealed class SphereBossSoundController : MonoBehaviour
     }
     public void PlayGrab() { if (!dead && profile != null) PlayCue(profile.Grab); }
     public void PlayPull() { if (!dead && profile != null) PlayCue(profile.Pull); }
-    public void PlayRoar() { if (!dead && profile != null) PlayCue(profile.Roar); }
+    public void OnCutsceneFinished()
+    {
+        if (dead || randomRoarsStarted) return;
+        randomRoarsStarted=true;
+        roarDelayRemaining=NextRoarInterval();
+    }
+    private float NextRoarInterval()
+    {
+        float minimum=Mathf.Max(0f,Mathf.Min(minimumRoarInterval,maximumRoarInterval));
+        float maximum=Mathf.Max(minimum,Mathf.Max(minimumRoarInterval,maximumRoarInterval));
+        return Random.Range(minimum,maximum);
+    }
+    private void TickRandomRoars(float deltaTime)
+    {
+        if (deltaTime<=0f) return;
+        if (roarPlaybackRemaining>0f)
+        { roarPlaybackRemaining=Mathf.Max(0f,roarPlaybackRemaining-deltaTime); return; }
+        if (!randomRoarsStarted || profile.Roar.clip==null) return;
+        roarDelayRemaining-=deltaTime;
+        if (roarDelayRemaining>0f) return;
+        PlayRoar();
+        roarDelayRemaining=NextRoarInterval();
+    }
+    public void PlayRoar()
+    {
+        if (dead || profile==null || profile.Roar.clip==null || roarPlaybackRemaining>0f) return;
+        roarPlaybackRemaining=profile.Roar.clip.length;
+        PlayCue(profile.Roar);
+    }
     public void PlayDamage()
     {
         if (dead || profile == null || damageRemaining>0f) return;
@@ -73,7 +114,8 @@ public sealed class SphereBossSoundController : MonoBehaviour
     public void PlayDeath()
     {
         if (dead || profile == null) return;
-        dead=true; movementHold=0f;
+        dead=true; movementHold=0f; randomRoarsStarted=false;
+        roarDelayRemaining=roarPlaybackRemaining=0f;
         if (movementSource != null) { movementSource.Stop(); movementSource.volume=0f; }
         if (actionSource != null) actionSource.Stop();
         PlayCue(profile.Death);

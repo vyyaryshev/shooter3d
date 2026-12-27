@@ -11,6 +11,7 @@ public sealed class BossFightMusicController : MonoBehaviour
     private AudioSource source;
     private float elapsed;
     public bool StartRequested { get; private set; }
+    public bool CutsceneFinished { get; private set; }
 
     private void Awake() { Initialize(); }
     private void Initialize()
@@ -22,7 +23,14 @@ public sealed class BossFightMusicController : MonoBehaviour
     }
 
     // Connect the future cutscene's completion UnityEvent / Timeline Signal here.
-    public void OnCutsceneFinished() { PlayBossMusic(); }
+    public void OnCutsceneFinished()
+    {
+        PlayBossMusic();
+        if (CutsceneFinished) return;
+        CutsceneFinished=true;
+        foreach (var root in gameObject.scene.GetRootGameObjects())
+            foreach (var sound in root.GetComponentsInChildren<SphereBossSoundController>(true)) sound.OnCutsceneFinished();
+    }
 
     [ContextMenu("Play boss music (Play Mode)")]
     public void PlayBossMusic()
