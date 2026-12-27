@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(AudioSource))]
@@ -8,12 +9,32 @@ public sealed class BossFightMusicController : MonoBehaviour
     [SerializeField, Range(0f,1f)] private float volume = .65f;
     [SerializeField, Min(0f)] private float fadeInTime = .75f;
     [SerializeField] private bool loop = true;
+    [SerializeField] private bool playOnSceneStart = true;
     private AudioSource source;
     private float elapsed;
     public bool StartRequested { get; private set; }
     public bool CutsceneFinished { get; private set; }
 
     private void Awake() { Initialize(); }
+    private void Start() { if (playOnSceneStart) PlayBossMusic(); }
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void InstallSceneMusic()
+    {
+        SceneManager.sceneLoaded -= SceneLoaded;
+        SceneManager.sceneLoaded += SceneLoaded;
+        EnsureInScene(SceneManager.GetActiveScene());
+    }
+    private static void SceneLoaded(Scene scene,LoadSceneMode mode) { EnsureInScene(scene); }
+    private static void EnsureInScene(Scene scene)
+    {
+        if (!Application.isPlaying || scene.path != "Assets/Scenes/bossfight 1.unity") return;
+        foreach (var root in scene.GetRootGameObjects())
+            if (root.GetComponentInChildren<BossFightMusicController>(true) != null) return;
+        var prefab = Resources.Load<GameObject>("BossFightMusic/BossFightMusicController");
+        if (prefab == null) { Debug.LogWarning("Missing boss fight music controller prefab."); return; }
+        var instance = Instantiate(prefab); instance.name = "Boss Fight Music";
+        SceneManager.MoveGameObjectToScene(instance,scene);
+    }
     private void Initialize()
     {
         if (source != null) return;
@@ -40,7 +61,7 @@ public sealed class BossFightMusicController : MonoBehaviour
         if (music == null) { Debug.LogError("Assign the boss fight music clip.",this); return; }
         StartRequested = true; elapsed = 0f;
         source.volume = fadeInTime <= 0f ? volume : 0f;
-        if (Application.isPlaying) source.Play();
+        if (Application.isPlaying) { source.time = 0f; source.Play(); }
     }
 
     private void Update()
